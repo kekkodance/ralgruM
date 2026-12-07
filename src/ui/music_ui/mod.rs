@@ -79,7 +79,12 @@ pub(crate) const TRACK_PROVIDER_LABEL_MIN_WIDTH: f32 = 540.;
 pub(crate) const TRACK_PROVIDER_FULL_COLUMN_WIDTH: f32 = 148.;
 pub(crate) const TRACK_PROVIDER_COMPACT_COLUMN_WIDTH: f32 = 76.;
 pub(crate) const TRACK_PROVIDER_DURATION_GAP_PX: f32 = 2.;
-pub(crate) const TRACK_PROVIDER_ICON_OPTICAL_OFFSET_PX: f32 = 1.;
+/// The provider label uses a smaller font than the duration, so its ink sits
+/// lower when both line boxes are centered. Raise it to align their optical
+/// centers.
+pub(crate) const TRACK_PROVIDER_LABEL_OPTICAL_OFFSET_PX: f32 = -2.;
+/// The provider logo reads slightly low next to the label and duration ink.
+pub(crate) const TRACK_PROVIDER_LOGO_OPTICAL_OFFSET_PX: f32 = -1.;
 pub(crate) const TRACK_TITLE_ARTIST_GAP_PX: f32 = 1.;
 
 pub(crate) fn compact_desktop_viewport(width: f32) -> bool {

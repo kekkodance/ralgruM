@@ -13,6 +13,7 @@ pub(super) const DEFINITION: PluginDefinition = PluginDefinition {
     description: "Control music playback and volume automatically during Counter-Strike 2 matches.",
     validate_enable,
     on_enable: service::enable,
+    on_startup: None,
     on_disable: service::disable,
     open_ui: None,
     open_settings: Some(view::open),

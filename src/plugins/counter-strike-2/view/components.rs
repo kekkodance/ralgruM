@@ -19,11 +19,9 @@ use crate::{
     dialog_layout::request_dialog_close,
     motion::SliderMotion,
     music_ui::ghost_close_button_with_icon_size,
-    plugins::counter_strike_2::{service, settings::PlaybackAction, state::MatchState},
+    plugins::counter_strike_2::settings::PlaybackAction,
     theme::{BACKGROUND, BORDER, DANGER, FOREGROUND, MUTED, PRIMARY},
 };
-
-const SUCCESS: u32 = 0x22c55e;
 
 /// Height of the row of snap markers below the action sliders.
 const ACTION_LABEL_ROW_HEIGHT_PX: f32 = 20.0;
@@ -43,7 +41,6 @@ const DIALOG_CHROME_HEIGHT: f32 = 160.;
 
 impl Render for Cs2SettingsDialog {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let runtime = service::snapshot();
         let now = Instant::now();
         let reduced_motion = cx.reduce_motion();
         let active_round_presentation = slider_presentation(
@@ -99,7 +96,6 @@ impl Render for Cs2SettingsDialog {
             .max_h(px(body_max_height))
             .overflow_y_scroll()
             .track_scroll(&self.scroll)
-            .child(status_card(runtime.connection, runtime.match_state))
             .child(action_controls_card(
                 (
                     "When the round starts",
@@ -268,46 +264,6 @@ fn dialog_header(dialog_entity: gpui::Entity<Cs2SettingsDialog>) -> impl IntoEle
                 dialog_entity.update(cx, |this, cx| request_dialog_close(this, window, cx));
             },
         ))
-}
-
-fn status_card(connection: service::ConnectionStatus, match_state: MatchState) -> impl IntoElement {
-    let (status, color) = match connection {
-        service::ConnectionStatus::Disabled => (crate::i18n::text("Disabled").to_owned(), MUTED),
-        service::ConnectionStatus::Waiting => (
-            crate::i18n::text("Waiting for Counter-Strike 2").to_owned(),
-            MUTED,
-        ),
-        service::ConnectionStatus::Connected => {
-            (crate::i18n::text("Connected").to_owned(), SUCCESS)
-        }
-        service::ConnectionStatus::Error(error) => (error, DANGER),
-    };
-    let state = match match_state {
-        MatchState::Inactive => crate::i18n::text("No active match"),
-        MatchState::ActiveRound => crate::i18n::text("Active round"),
-        MatchState::PlayerDead => crate::i18n::text("Player dead"),
-        MatchState::BetweenRounds => crate::i18n::text("Between rounds"),
-    };
-    card()
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .gap(px(8.0))
-                .child(div().size(px(7.0)).rounded_full().bg(rgb(color)))
-                .child(
-                    div()
-                        .text_size(px(12.5))
-                        .font_weight(FontWeight::MEDIUM)
-                        .child(crate::i18n::shared_text(status)),
-                ),
-        )
-        .child(
-            div()
-                .text_size(px(11.5))
-                .text_color(rgb(MUTED))
-                .child(state),
-        )
 }
 
 type ActionControl<'a> = (

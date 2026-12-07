@@ -190,6 +190,8 @@ pub(super) fn provider_badge(
         responsive.endpoints(track_provider_label_width(provider), 0.);
     let (from_opacity, target_opacity) = responsive.endpoints(1., 0.);
     let label = div()
+        .relative()
+        .top(px(TRACK_PROVIDER_LABEL_OPTICAL_OFFSET_PX))
         .flex_none()
         .overflow_hidden()
         .whitespace_nowrap()
@@ -228,7 +230,7 @@ pub(super) fn provider_badge(
         .child(
             div()
                 .relative()
-                .top(px(TRACK_PROVIDER_ICON_OPTICAL_OFFSET_PX))
+                .top(px(TRACK_PROVIDER_LOGO_OPTICAL_OFFSET_PX))
                 .id(format!("track-provider-logo-{motion_key}"))
                 .app_tooltip(provider.label())
                 .child(provider_logo(provider).size(px(11.))),

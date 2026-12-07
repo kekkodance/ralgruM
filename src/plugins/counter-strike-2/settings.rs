@@ -57,7 +57,7 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             version: 1,
-            active_round: PlaybackAction::Mute,
+            active_round: PlaybackAction::Pause,
             player_dead: PlaybackAction::Volume(100),
             between_rounds: PlaybackAction::Volume(100),
             fade_out_ms: 500,
@@ -260,6 +260,14 @@ mod tests {
         assert_eq!(PlaybackAction::Pause.gain(), None);
         assert_eq!(PlaybackAction::Mute.gain(), Some(0.0));
         assert_eq!(PlaybackAction::Volume(35).gain(), Some(0.35));
+    }
+
+    #[test]
+    fn defaults_pause_on_round_start_and_keep_volume_otherwise() {
+        let settings = Settings::default();
+        assert_eq!(settings.active_round, PlaybackAction::Pause);
+        assert_eq!(settings.player_dead, PlaybackAction::Volume(100));
+        assert_eq!(settings.between_rounds, PlaybackAction::Volume(100));
     }
 
     #[test]

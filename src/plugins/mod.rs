@@ -18,6 +18,10 @@ pub(crate) struct PluginDefinition {
     pub description: &'static str,
     pub validate_enable: fn() -> Result<(), String>,
     pub on_enable: fn(&mut App),
+    /// Startup-only variant of `on_enable`. When present it replaces
+    /// `on_enable` during app startup, letting a plugin distinguish startup
+    /// from a user toggle.
+    pub on_startup: Option<fn(&mut App)>,
     pub on_disable: fn(&mut App),
     pub open_ui: Option<fn(&mut Window, &mut App)>,
     pub open_settings: Option<fn(&mut Window, &mut App)>,
@@ -63,7 +67,10 @@ pub(crate) fn activate_enabled(store: &PluginStore, cx: &mut App) {
     for plugin in all() {
         debug_assert!(valid_id(plugin.id));
         if store.is_enabled(plugin.id) {
-            (plugin.on_enable)(cx);
+            match plugin.on_startup {
+                Some(on_startup) => on_startup(cx),
+                None => (plugin.on_enable)(cx),
+            }
         }
     }
 }

@@ -1,6 +1,8 @@
 mod discovery;
 mod host;
 mod launcher;
+mod settings;
+mod settings_ui;
 pub(crate) mod tap;
 mod ui;
 
@@ -30,9 +32,10 @@ pub(super) const DEFINITION: PluginDefinition = PluginDefinition {
     description: "Send playback audio to MiniMeters. Set Audio Source in MiniMeters to Audio Server (Plug-In).",
     validate_enable,
     on_enable: enable,
+    on_startup: Some(startup),
     on_disable: disable,
     open_ui: Some(open_ui),
-    open_settings: None,
+    open_settings: Some(settings_ui::open),
 };
 
 struct Worker {
@@ -49,7 +52,15 @@ fn validate_enable() -> Result<(), String> {
     host::validate_audio_server(&path)
 }
 
+fn startup(_: &mut App) {
+    enable_with_launch(settings::open_on_startup());
+}
+
 fn enable(_: &mut App) {
+    enable_with_launch(true);
+}
+
+fn enable_with_launch(launch: bool) {
     let Ok(path) = discovery::audio_server_path() else {
         return;
     };
@@ -72,7 +83,7 @@ fn enable(_: &mut App) {
             if stop_for_thread.load(Ordering::Acquire) {
                 return;
             }
-            if let Err(error) = launcher::launch_if_needed() {
+            if launch && let Err(error) = launcher::launch_if_needed() {
                 crate::diagnostics::event("WARN", format!("MiniMeters launch failed: {error}"));
             }
             if let Err(error) = host::run(&path, state, stop_for_thread, command_receiver) {

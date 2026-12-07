@@ -427,6 +427,13 @@ pub(super) fn translate(source: &str) -> Option<&'static str> {
             "Controlla automaticamente la riproduzione e il volume durante le partite di Counter-Strike 2."
         }
         "MiniMeters Integration" => "Integrazione MiniMeters",
+        "MiniMeters settings could not be opened" => {
+            "Impossibile aprire le impostazioni di MiniMeters"
+        }
+        "Open MiniMeters on startup" => "Apri MiniMeters all'avvio",
+        "Launch MiniMeters automatically when ralgruM starts." => {
+            "Avvia MiniMeters automaticamente all'apertura di ralgruM."
+        }
         "Opening MiniMeters..." => "Apertura di MiniMeters...",
         "Enable MiniMeters Integration before opening its interface" => {
             "Attiva l'integrazione MiniMeters prima di aprire la sua interfaccia"
@@ -435,12 +442,6 @@ pub(super) fn translate(source: &str) -> Option<&'static str> {
         "When the round starts" => "All'inizio del round",
         "When you're dead" => "Quando sei morto",
         "When the round ends" => "Alla fine del round",
-        "Disabled" => "Disattivato",
-        "Waiting for Counter-Strike 2" => "In attesa di Counter-Strike 2",
-        "No active match" => "Nessuna partita in corso",
-        "Active round" => "Round attivo",
-        "Player dead" => "Giocatore morto",
-        "Between rounds" => "Tra un round e l'altro",
         "Transitions" => "Transizioni",
         "Smooth volume changes when gameplay state changes." => {
             "Modifica gradualmente il volume quando cambia lo stato di gioco."
