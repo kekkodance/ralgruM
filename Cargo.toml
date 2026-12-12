@@ -85,7 +85,7 @@ wry = { version = "0.57.0", default-features = false, features = ["os-webview", 
 # pinned to the version wry links so the handle types agree.
 webkit2gtk = { version = "=2.0.2", features = ["v2_38"] }
 x11rb = "0.14"
-zbus = "5"
+zbus = "6"
 keyring = { version = "3", features = ["sync-secret-service"] }
 libloading = "0.9"
 gtk = "0.18"
