@@ -50,6 +50,10 @@ mod shared {
 
     pub(super) const COOKIE_CONSENT_REJECTION_SCRIPT: &str =
         include_str!("service_auth_cookie_consent.js");
+    /// Deezer only: keeps the Akamai challenge iframe on the initial `sec_cpt`
+    /// prefix when HTTP/2 responses rotate the cookie mid-challenge.
+    pub(super) const DEEZER_CHALLENGE_COOKIE_SCRIPT: &str =
+        include_str!("service_auth_deezer_challenge.js");
 
     pub(super) fn login_url(service: Service) -> &'static str {
         match service {
@@ -283,11 +287,11 @@ mod platform {
     use crate::search::DEEZER_USER_AGENT;
 
     use super::shared::{
-        COOKIE_CONSENT_REJECTION_SCRIPT, DEEZER_COOKIE_URL, LOGIN_TIMEOUT, POLL_INTERVAL,
-        SOUNDCLOUD_COOKIE_URL, SOUNDCLOUD_MOBILE_COOKIE_URL, cookie_name, cookie_url,
-        is_soundcloud_redirect, login_url, navigation_allowed, open_auth_profile, pkce_pair,
-        schedule_profile_cleanup, soundcloud_authorization_code, soundcloud_authorize_url,
-        soundcloud_refresh_token,
+        COOKIE_CONSENT_REJECTION_SCRIPT, DEEZER_CHALLENGE_COOKIE_SCRIPT, DEEZER_COOKIE_URL,
+        LOGIN_TIMEOUT, POLL_INTERVAL, SOUNDCLOUD_COOKIE_URL, SOUNDCLOUD_MOBILE_COOKIE_URL,
+        cookie_name, cookie_url, is_soundcloud_redirect, login_url, navigation_allowed,
+        open_auth_profile, pkce_pair, schedule_profile_cleanup, soundcloud_authorization_code,
+        soundcloud_authorize_url, soundcloud_refresh_token,
     };
     use super::{BrowserCredentials, MobileAuthorization, Service};
 
@@ -466,14 +470,20 @@ mod platform {
                 .with_url(login_url(service))
                 .with_user_agent(DEEZER_USER_AGENT)
                 .with_focused(true)
-                .with_initialization_script_for_main_only(COOKIE_CONSENT_REJECTION_SCRIPT, false)
-                .with_navigation_handler(move |raw_url| {
-                    if is_soundcloud_redirect(&raw_url) {
-                        let _ = redirect_tx.send(raw_url);
-                        return false;
-                    }
-                    navigation_allowed(&raw_url)
-                });
+                .with_initialization_script_for_main_only(COOKIE_CONSENT_REJECTION_SCRIPT, false);
+            let webview_builder = if matches!(service, Service::Deezer) {
+                webview_builder
+                    .with_initialization_script_for_main_only(DEEZER_CHALLENGE_COOKIE_SCRIPT, false)
+            } else {
+                webview_builder
+            };
+            let webview_builder = webview_builder.with_navigation_handler(move |raw_url| {
+                if is_soundcloud_redirect(&raw_url) {
+                    let _ = redirect_tx.send(raw_url);
+                    return false;
+                }
+                navigation_allowed(&raw_url)
+            });
             // These builder methods only populate attributes and cannot set
             // WebViewBuilder::error. NativeWindow is a live Win32 handle, so
             // build is guaranteed to enter WRY's WebView2 backend, whose first
@@ -688,9 +698,9 @@ mod platform {
     use crate::platform::gtk_host;
 
     use super::shared::{
-        COOKIE_CONSENT_REJECTION_SCRIPT, DEEZER_COOKIE_URL, LOGIN_TIMEOUT, POLL_INTERVAL,
-        SOUNDCLOUD_COOKIE_URL, SOUNDCLOUD_MOBILE_COOKIE_URL, cookie_name, cookie_url,
-        is_soundcloud_redirect, login_url, navigation_allowed, pkce_pair,
+        COOKIE_CONSENT_REJECTION_SCRIPT, DEEZER_CHALLENGE_COOKIE_SCRIPT, DEEZER_COOKIE_URL,
+        LOGIN_TIMEOUT, POLL_INTERVAL, SOUNDCLOUD_COOKIE_URL, SOUNDCLOUD_MOBILE_COOKIE_URL,
+        cookie_name, cookie_url, is_soundcloud_redirect, login_url, navigation_allowed, pkce_pair,
         soundcloud_authorization_code, soundcloud_authorize_url, soundcloud_refresh_token,
     };
     use super::{BrowserCredentials, MobileAuthorization, Service};
@@ -1215,6 +1225,7 @@ mod platform {
                     "sign-in webview using the WebKitGTK native user agent",
                 );
                 builder
+                    .with_initialization_script_for_main_only(DEEZER_CHALLENGE_COOKIE_SCRIPT, false)
             };
             crate::diagnostics::event("INFO", "sign-in webview builder ready");
             crate::diagnostics::event(
@@ -1339,10 +1350,29 @@ mod tests {
     use url::Url;
 
     use super::shared::{
-        AUTH_PROFILE_PREFIX, AUTH_PROFILE_SWEEP_AGE, is_soundcloud_redirect, navigation_allowed,
-        open_auth_profile_in, pkce_pair, soundcloud_authorization_code, soundcloud_authorize_url,
-        soundcloud_refresh_token,
+        AUTH_PROFILE_PREFIX, AUTH_PROFILE_SWEEP_AGE, DEEZER_CHALLENGE_COOKIE_SCRIPT,
+        is_soundcloud_redirect, navigation_allowed, open_auth_profile_in, pkce_pair,
+        soundcloud_authorization_code, soundcloud_authorize_url, soundcloud_refresh_token,
     };
+
+    #[test]
+    fn deezer_challenge_script_targets_only_the_akamai_frame() {
+        assert!(
+            DEEZER_CHALLENGE_COOKIE_SCRIPT
+                .contains("location.pathname.indexOf('/pages/akamai.html') !== 0")
+        );
+        assert!(DEEZER_CHALLENGE_COOKIE_SCRIPT.contains("'sec_cpt='"));
+        for hook in [
+            "XMLHttpRequest.prototype.send",
+            "window.fetch",
+            "navigator.sendBeacon",
+        ] {
+            assert!(
+                DEEZER_CHALLENGE_COOKIE_SCRIPT.contains(hook),
+                "challenge script is missing the {hook} restoration hook"
+            );
+        }
+    }
 
     fn history_played_at(value: &serde_json::Value, track_id: u64) -> Option<u64> {
         value
