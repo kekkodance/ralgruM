@@ -136,6 +136,7 @@ jobs:
     env:
       CARGO_TERM_COLOR: always
       RUST_BACKTRACE: 1
+      RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
     steps:
       - name: Check out the parent repository
         uses: actions/checkout@v7
@@ -148,11 +149,23 @@ jobs:
           private-token: ${{ secrets.MURGLAR_PRIVATE_REPO_TOKEN }}
           cache-key: release-linux
 
+      - name: Update Cargo package version
+        shell: pwsh
+        run: pwsh -File scripts/build-release.ps1 -Version $env:RELEASE_VERSION -NoBuild
+
       - name: Run full release tests
         run: cargo test --locked --all-targets
 
       - name: Build the full release
         run: cargo build --locked --release
+
+      - name: Verify Linux binary embeds the release version
+        shell: bash
+        run: |
+          if ! grep -a -F -q "ralgruM/${RELEASE_VERSION}" target/release/ralgruM; then
+            echo "Release binary does not embed ralgruM/${RELEASE_VERSION}" >&2
+            exit 1
+          fi
 
       - name: Package the full release as an AppImage
         shell: bash
