@@ -16,7 +16,7 @@ use std::{
     time::Duration,
 };
 
-use zbus::blocking::Connection;
+use zbus::Connection;
 
 use super::{MAIN_WINDOW_TITLE, POPOUT_WINDOW_TITLE};
 
@@ -161,41 +161,49 @@ fn execute_script_file(path: &str, name: &str) -> Result<(), String> {
     let _guard = SCRIPT_LOCK
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
-    let connection = Connection::session()
-        .map_err(|error| format!("could not reach the session bus: {error}"))?;
-    let reply = connection
-        .call_method(
-            Some(KWIN_SERVICE),
-            KWIN_SCRIPTING_PATH,
-            Some(KWIN_SCRIPTING_INTERFACE),
-            "loadScript",
-            &(path, name),
-        )
-        .map_err(|error| format!("KWin refused to load the script: {error}"))?;
-    let script_id: i32 = reply
-        .body()
-        .deserialize()
-        .map_err(|error| format!("KWin returned an invalid script id: {error}"))?;
-    let script_path = format!("/Scripting/Script{script_id}");
-    connection
-        .call_method(
-            Some(KWIN_SERVICE),
-            script_path.as_str(),
-            Some(KWIN_SCRIPT_INTERFACE),
-            "run",
-            &(),
-        )
-        .map_err(|error| format!("KWin refused to run the script: {error}"))?;
-    connection
-        .call_method(
-            Some(KWIN_SERVICE),
-            KWIN_SCRIPTING_PATH,
-            Some(KWIN_SCRIPTING_INTERFACE),
-            "unloadScript",
-            &(name,),
-        )
-        .map_err(|error| format!("KWin refused to unload the script: {error}"))?;
-    Ok(())
+    // zbus 6 only exposes the async API; this worker thread drives each
+    // short-lived connection with `zbus::block_on`.
+    zbus::block_on(async {
+        let connection = Connection::session()
+            .await
+            .map_err(|error| format!("could not reach the session bus: {error}"))?;
+        let reply = connection
+            .call_method(
+                Some(KWIN_SERVICE),
+                KWIN_SCRIPTING_PATH,
+                Some(KWIN_SCRIPTING_INTERFACE),
+                "loadScript",
+                &(path, name),
+            )
+            .await
+            .map_err(|error| format!("KWin refused to load the script: {error}"))?;
+        let script_id: i32 = reply
+            .body()
+            .deserialize()
+            .map_err(|error| format!("KWin returned an invalid script id: {error}"))?;
+        let script_path = format!("/Scripting/Script{script_id}");
+        connection
+            .call_method(
+                Some(KWIN_SERVICE),
+                script_path.as_str(),
+                Some(KWIN_SCRIPT_INTERFACE),
+                "run",
+                &(),
+            )
+            .await
+            .map_err(|error| format!("KWin refused to run the script: {error}"))?;
+        connection
+            .call_method(
+                Some(KWIN_SERVICE),
+                KWIN_SCRIPTING_PATH,
+                Some(KWIN_SCRIPTING_INTERFACE),
+                "unloadScript",
+                &(name,),
+            )
+            .await
+            .map_err(|error| format!("KWin refused to unload the script: {error}"))?;
+        Ok(())
+    })
 }
 
 fn is_kwin() -> bool {
