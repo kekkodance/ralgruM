@@ -46,9 +46,9 @@ static INSTALLED: OnceLock<()> = OnceLock::new();
 
 /// Installs the logind listener.
 ///
-/// A dedicated OS thread owns a blocking zbus connection to the system bus
-/// for the lifetime of the process and forwards each `PrepareForSleep`
-/// transition through an unbounded channel into a GPUI task. The pump runs
+/// A dedicated OS thread owns a zbus connection to the system bus for the
+/// lifetime of the process and forwards each `PrepareForSleep` transition
+/// through an unbounded channel into a GPUI task. The pump runs
 /// on the app's async executor and only touches the shell via
 /// [`gpui::WeakEntity`], so the GPUI threading rule (app state is main
 /// thread only) is respected and a dropped shell simply makes later events
@@ -110,73 +110,79 @@ fn spawn_logind_thread(sender: UnboundedSender<PowerEvent>) {
 /// connection dies. Returns (i.e. ends the thread) on any setup or receive
 /// error; see [`install`] for the failure posture.
 fn run_logind_loop(sender: UnboundedSender<PowerEvent>) {
-    let connection = match zbus::blocking::Connection::system() {
-        Ok(connection) => connection,
-        Err(error) => {
-            crate::diagnostics::event(
-                "WARN",
-                format!(
-                    "logind power notifications unavailable (system bus: {error}); audio recovery across sleep is disabled"
-                ),
-            );
-            return;
-        }
-    };
-
-    let logind = match zbus::blocking::Proxy::new(
-        &connection,
-        "org.freedesktop.login1",
-        "/org/freedesktop/login1",
-        "org.freedesktop.login1.Manager",
-    ) {
-        Ok(logind) => logind,
-        Err(error) => {
-            crate::diagnostics::event(
-                "WARN",
-                format!(
-                    "logind power notifications unavailable (login1 proxy: {error}); audio recovery across sleep is disabled"
-                ),
-            );
-            return;
-        }
-    };
-
-    let signals = match logind.receive_signal("PrepareForSleep") {
-        Ok(signals) => signals,
-        Err(error) => {
-            crate::diagnostics::event(
-                "WARN",
-                format!(
-                    "logind power notifications unavailable (PrepareForSleep subscription: {error}); audio recovery across sleep is disabled"
-                ),
-            );
-            return;
-        }
-    };
-
-    for message in signals {
-        // `PrepareForSleep` carries a single boolean body member: `start`.
-        // A malformed body (for example a future logind revision changing
-        // the signature) is skipped rather than fatal; the next well-formed
-        // signal still gets through.
-        let start = match message.body().deserialize::<bool>() {
-            Ok(start) => start,
+    // zbus 6 dropped the blocking wrapper API; `zbus::block_on` drives its
+    // runtime on this dedicated thread and keeps the loop blocking here.
+    zbus::block_on(async {
+        let connection = match zbus::Connection::system().await {
+            Ok(connection) => connection,
             Err(error) => {
                 crate::diagnostics::event(
                     "WARN",
-                    format!("discarding a malformed PrepareForSleep signal: {error}"),
+                    format!(
+                        "logind power notifications unavailable (system bus: {error}); audio recovery across sleep is disabled"
+                    ),
                 );
-                continue;
+                return;
             }
         };
-        let event = prepare_for_sleep_to_event(start);
-        let delivered = sender.unbounded_send(event);
-        if delivered.is_err() {
-            // The receiving pump is gone, which only happens when the app
-            // is shutting down. Nothing left to watch for.
-            return;
+
+        let logind = match zbus::Proxy::new(
+            &connection,
+            "org.freedesktop.login1",
+            "/org/freedesktop/login1",
+            "org.freedesktop.login1.Manager",
+        )
+        .await
+        {
+            Ok(logind) => logind,
+            Err(error) => {
+                crate::diagnostics::event(
+                    "WARN",
+                    format!(
+                        "logind power notifications unavailable (login1 proxy: {error}); audio recovery across sleep is disabled"
+                    ),
+                );
+                return;
+            }
+        };
+
+        let mut signals = match logind.receive_signal("PrepareForSleep").await {
+            Ok(signals) => signals,
+            Err(error) => {
+                crate::diagnostics::event(
+                    "WARN",
+                    format!(
+                        "logind power notifications unavailable (PrepareForSleep subscription: {error}); audio recovery across sleep is disabled"
+                    ),
+                );
+                return;
+            }
+        };
+
+        while let Some(message) = signals.next().await {
+            // `PrepareForSleep` carries a single boolean body member: `start`.
+            // A malformed body (for example a future logind revision changing
+            // the signature) is skipped rather than fatal; the next well-formed
+            // signal still gets through.
+            let start = match message.body().deserialize::<bool>() {
+                Ok(start) => start,
+                Err(error) => {
+                    crate::diagnostics::event(
+                        "WARN",
+                        format!("discarding a malformed PrepareForSleep signal: {error}"),
+                    );
+                    continue;
+                }
+            };
+            let event = prepare_for_sleep_to_event(start);
+            let delivered = sender.unbounded_send(event);
+            if delivered.is_err() {
+                // The receiving pump is gone, which only happens when the app
+                // is shutting down. Nothing left to watch for.
+                return;
+            }
         }
-    }
+    });
 }
 
 #[cfg(test)]
