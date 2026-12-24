@@ -1,4 +1,4 @@
-use gpui::{Bounds, Pixels, Point, Size, point, px, size};
+use gpui::{Bounds, Edges, Pixels, Point, Size, point, px, size};
 
 pub(crate) const VIEWPORT_MARGIN: Pixels = px(8.);
 pub(crate) const TRIGGER_GAP: Pixels = px(9.);
@@ -242,6 +242,29 @@ pub(crate) fn estimate_tooltip_size(text: &str, viewport_size: Size<Pixels>) -> 
     let max_width = (viewport_size.width - px(16.)).max(px(32.)).min(px(280.));
     let estimated_width = px((text.chars().count() as f32 * 6.1) + 18.);
     size(estimated_width.min(max_width), px(28.))
+}
+
+pub(crate) fn content_viewport_size(
+    window_viewport: Size<Pixels>,
+    frame_insets: Edges<Pixels>,
+) -> Size<Pixels> {
+    size(
+        (window_viewport.width - frame_insets.left - frame_insets.right).max(px(0.)),
+        (window_viewport.height - frame_insets.top - frame_insets.bottom).max(px(0.)),
+    )
+}
+
+pub(crate) fn content_local_trigger_bounds(
+    trigger_bounds: Bounds<Pixels>,
+    frame_insets: Edges<Pixels>,
+) -> Bounds<Pixels> {
+    Bounds::new(
+        point(
+            trigger_bounds.origin.x - frame_insets.left,
+            trigger_bounds.origin.y - frame_insets.top,
+        ),
+        trigger_bounds.size,
+    )
 }
 
 /// Resolve the exact rotated 7px square used by the tooltip arrow.
@@ -651,5 +674,60 @@ mod tests {
         let estimated = estimate_tooltip_size("Close Player", viewport);
 
         assert_eq!(estimated, size(px(91.2), px(28.)));
+    }
+
+    #[test]
+    fn content_viewport_subtracts_client_frame_insets() {
+        let insets = Edges::all(px(12.));
+        let content = content_viewport_size(size(px(1280.), px(720.)), insets);
+        assert_eq!(content, size(px(1256.), px(696.)));
+
+        let trigger = Bounds::new(point(px(1222.), px(12.)), size(px(46.), px(32.)));
+        assert_eq!(
+            content_local_trigger_bounds(trigger, insets),
+            Bounds::new(point(px(1210.), px(0.)), size(px(46.), px(32.)))
+        );
+
+        let tiled_top = Edges {
+            top: px(0.),
+            right: px(12.),
+            bottom: px(12.),
+            left: px(12.),
+        };
+        assert_eq!(
+            content_viewport_size(size(px(10.), px(10.)), tiled_top),
+            size(px(0.), px(0.))
+        );
+    }
+
+    #[test]
+    fn close_tooltip_at_right_edge_stays_inside_padded_content() {
+        let window = size(px(1280.), px(720.));
+        let insets = Edges::all(px(12.));
+        let content = content_viewport_size(window, insets);
+        let close = content_local_trigger_bounds(
+            Bounds::new(
+                point(px(1280. - 12. - 46.), px(12.)),
+                size(px(46.), px(32.)),
+            ),
+            insets,
+        );
+        let estimated = estimate_tooltip_size("Close", content);
+        let geometry = resolve_tooltip_geometry_with_gap(
+            close,
+            estimated,
+            content,
+            TooltipPlacement::Top,
+            TRIGGER_GAP,
+        );
+
+        assert_eq!(
+            geometry.bubble_bounds.right(),
+            content.width - VIEWPORT_MARGIN
+        );
+        let available_bubble_width = content.width - geometry.bubble_bounds.left();
+        // Border (2px) and horizontal padding (18px) leave the text at least
+        // the width of "Close" rather than collapsing to one glyph per line.
+        assert!(available_bubble_width - px(20.) >= px(29.));
     }
 }

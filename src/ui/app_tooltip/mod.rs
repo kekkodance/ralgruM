@@ -11,7 +11,8 @@ use gpui::{
 use gpui_component::{ElementExt as _, WindowExt as _};
 
 use self::geometry::{
-    ARROW_STROKE_WIDTH, TRIGGER_GAP, TooltipArrowGeometry, TooltipPlacement, estimate_tooltip_size,
+    ARROW_STROKE_WIDTH, TRIGGER_GAP, TooltipArrowGeometry, TooltipPlacement,
+    content_local_trigger_bounds, content_viewport_size, estimate_tooltip_size,
     resolve_tooltip_geometry_with_gap, resolve_tooltip_geometry_with_gap_and_end_inset,
     tooltip_arrow_geometry, translate_arrow_point_to_canvas,
 };
@@ -189,7 +190,15 @@ impl AppTooltipOverlay {
 
 impl Render for AppTooltipOverlay {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let viewport_size = window.viewport_size();
+        // The overlay is laid out inside the shell root, which sits inside the
+        // Linux client-side window border frame. Trigger bounds are reported in
+        // window coordinates, while the bubble is positioned relative to that
+        // padded content box, so geometry must use the content viewport and
+        // content-local trigger coordinates. Without this the frame inset is
+        // counted twice at the right edge and narrows the bubble until its text
+        // wraps one glyph per line.
+        let frame_insets = gpui_component::window_paddings(window);
+        let viewport_size = content_viewport_size(window.viewport_size(), frame_insets);
         let window_id = window.window_handle().window_id();
 
         // A new viewport invalidates both the trigger bounds and the measured
@@ -256,13 +265,15 @@ impl Render for AppTooltipOverlay {
 
         let generation = visible.generation;
         let request = visible.request.clone();
+        let local_trigger_bounds =
+            content_local_trigger_bounds(request.trigger_bounds, frame_insets);
         let measured_size = self
             .measured_size
             .unwrap_or_else(|| estimate_tooltip_size(request.text.as_ref(), viewport_size));
         let geometry = match request.bubble_horizontal_pin {
             BubbleHorizontalPin::ViewportEndInset(horizontal_end_inset) => {
                 resolve_tooltip_geometry_with_gap_and_end_inset(
-                    request.trigger_bounds,
+                    local_trigger_bounds,
                     measured_size,
                     viewport_size,
                     request.placement,
@@ -271,7 +282,7 @@ impl Render for AppTooltipOverlay {
                 )
             }
             BubbleHorizontalPin::None => resolve_tooltip_geometry_with_gap(
-                request.trigger_bounds,
+                local_trigger_bounds,
                 measured_size,
                 viewport_size,
                 request.placement,
@@ -876,6 +887,75 @@ mod tests {
         assert!(
             after_first_render,
             "tooltip triggered in the second window must survive first-window renders"
+        );
+    }
+
+    struct TooltipProbeHost {
+        overlay: Entity<AppTooltipOverlay>,
+    }
+
+    impl Render for TooltipProbeHost {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div().size_full().child(self.overlay.clone())
+        }
+    }
+
+    #[gpui::test]
+    fn close_tooltip_measures_on_one_line_near_right_edge(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            gpui_component::init(cx);
+            crate::theme::configure_component_theme(cx);
+        });
+        let overlay = cx.update(|cx| {
+            let overlay = cx.new(|_| AppTooltipOverlay::new());
+            super::set_global(cx, &overlay);
+            overlay
+        });
+        let window = cx.add_window({
+            let overlay = overlay.clone();
+            move |window, cx| {
+                let view = cx.new(|_| TooltipProbeHost { overlay });
+                Root::new(view, window, cx)
+            }
+        });
+        let mut visual = VisualTestContext::from_window(AnyWindowHandle::from(window), cx);
+        visual.simulate_resize(gpui::size(px(1280.), px(720.)));
+        visual.simulate_mouse_move(point(px(1260.), px(16.)), None, Modifiers::default());
+        visual.run_until_parked();
+        let window_id = visual.update(|window, _| window.window_handle().window_id());
+        visual.update(|_, cx| {
+            overlay.update(cx, |overlay, cx| {
+                overlay.generation = 1;
+                overlay.visible = Some(VisibleTooltip {
+                    request: TooltipRequest {
+                        text: "Close".into(),
+                        trigger_bounds: Bounds::new(
+                            point(px(1234.), px(0.)),
+                            gpui::size(px(46.), px(32.)),
+                        ),
+                        trigger_window: window_id,
+                        placement: TooltipPlacement::Top,
+                        trigger_gap: TRIGGER_GAP,
+                        bubble_horizontal_pin: BubbleHorizontalPin::None,
+                    },
+                    generation: 1,
+                });
+                cx.notify();
+            });
+        });
+        visual.update(|window, cx| {
+            _ = window.draw(cx);
+        });
+        let measured = visual
+            .read(|cx| overlay.read(cx).measured_size)
+            .expect("Close tooltip should measure after prepaint");
+        assert!(
+            measured.height < px(45.),
+            "Close tooltip wrapped instead of staying on one line: {measured:?}"
+        );
+        assert!(
+            measured.width > px(35.),
+            "Close tooltip collapsed too narrow: {measured:?}"
         );
     }
 
