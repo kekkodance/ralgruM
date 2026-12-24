@@ -16,11 +16,11 @@ esac
 # pinned by SHA-256. A hash mismatch means the upstream publish moved, and
 # the failure points at the pin instead of producing a silently different
 # release artifact. Bump both together. These digests match the continuous
-# build published on 2026-11-01.
+# assets uploaded on 2026-12-01.
 LINUXDEPLOY_URL="https://github.com/linuxdeploy/linuxdeploy/releases/download/continuous/linuxdeploy-$arch.AppImage"
 declare -A LINUXDEPLOY_SHA256=(
-  [x86_64]="df908b19f1ed1cdafa79508d415aa12d6c56ce4d56d4149aa8c09286718706e5"
-  [aarch64]="f38e4d7cebf20d8073ec4e00e0a167ac146cd8585fe2f8fe82df27d74f2bd8e1"
+  [x86_64]="36afdc02a991409fc418c110ecc23b1d0e89b792b437551d64a165c585efb0a1"
+  [aarch64]="25703f02796c400e02126d3caa844048f6bc9701e38a723e3f2644346ecec287"
 )
 
 # appimagetool is pinned to a tagged release so packaging does not change
