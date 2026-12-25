@@ -116,6 +116,8 @@ fn start_browser_link_pump(
 
 fn main() {
     #[cfg(target_os = "linux")]
+    platform::linux_allocator::configure_startup();
+    #[cfg(target_os = "linux")]
     let webkit_dmabuf_defaulted = platform::linux_webkit::disable_dmabuf_renderer_if_unset();
     if updater::helper::dispatch() {
         return;
@@ -355,8 +357,16 @@ fn main() {
                         cx.observe_window_activation(window, |_, window, cx| {
                             let active = window.is_window_active();
                             playing_indicator::set_window_active(cx, active);
-                            if !active && platform::is_gamescope_session() {
-                                artwork_cache::trim_inactive_global(window, cx);
+                            if !active {
+                                if platform::is_gamescope_session() {
+                                    artwork_cache::trim_inactive_global(window, cx);
+                                }
+                                #[cfg(target_os = "linux")]
+                                cx.background_executor()
+                                    .spawn(async {
+                                        platform::linux_allocator::trim_unused_heap();
+                                    })
+                                    .detach();
                             }
                             window.refresh();
                         })

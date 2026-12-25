@@ -11,6 +11,8 @@ pub(crate) const POPOUT_WINDOW_TITLE: &str = "ralgruM Popout";
 
 #[cfg(target_os = "linux")]
 pub(crate) mod gtk_host;
+#[cfg(any(target_os = "linux", test))]
+pub(crate) mod linux_allocator;
 #[cfg(target_os = "linux")]
 pub(crate) mod linux_instance;
 #[cfg(target_os = "linux")]
