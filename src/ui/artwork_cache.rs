@@ -27,6 +27,18 @@ const ARTWORK_PRUNE_INTERVAL: Duration = Duration::from_secs(30);
 // Search can keep several 64-card carousels mounted at once. The cache must
 // retain every mounted cover so one section cannot evict another mid-frame.
 const ARTWORK_MEMORY_CACHE_LIMIT: usize = 512;
+// Standalone gamescope sessions run on shared CPU/GPU memory alongside games,
+// so keep a tighter decoded texture cap and trim further while unfocused.
+const ARTWORK_GAMESCOPE_MEMORY_CACHE_LIMIT: usize = 192;
+const ARTWORK_GAMESCOPE_INACTIVE_CACHE_LIMIT: usize = 32;
+
+const fn memory_cache_limit(gamescope: bool) -> usize {
+    if gamescope {
+        ARTWORK_GAMESCOPE_MEMORY_CACHE_LIMIT
+    } else {
+        ARTWORK_MEMORY_CACHE_LIMIT
+    }
+}
 
 static TEMP_FILE_COUNTER: AtomicU64 = AtomicU64::new(0);
 
@@ -177,10 +189,21 @@ impl ArtworkCache {
         window: &mut Window,
         cx: &mut App,
     ) {
+        let limit = memory_cache_limit(crate::platform::is_gamescope_session());
+        self.trim_to_limit(limit, protected, window, cx);
+    }
+
+    fn trim_to_limit(
+        &mut self,
+        limit: usize,
+        protected: Option<&Resource>,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
         // Evicting a loading URI publishes cancellation explicitly. The
         // detached repaint waiter retains a shared future clone, so dropping
         // the cache item alone would not stop queued or active network work.
-        while self.items.len() > ARTWORK_MEMORY_CACHE_LIMIT {
+        while self.items.len() > limit {
             let Some(victim) = self.access_order.pop_oldest_except(protected) else {
                 break;
             };
@@ -302,6 +325,17 @@ pub(crate) fn set_global(cx: &mut App, cache: &Entity<ArtworkCache>) {
 pub(crate) fn global_cache(cx: &App) -> Option<Entity<ArtworkCache>> {
     cx.try_global::<ArtworkCacheGlobal>()
         .and_then(|cache| cache.0.upgrade())
+}
+
+/// Drops older decoded artwork textures when the main window loses focus in
+/// gamescope, returning unified memory to the foreground game while keeping
+/// the files warm in the on-disk artwork cache.
+pub(crate) fn trim_inactive_global(window: &mut Window, cx: &mut App) {
+    if let Some(cache) = global_cache(cx) {
+        cache.update(cx, |cache, cx| {
+            cache.trim_to_limit(ARTWORK_GAMESCOPE_INACTIVE_CACHE_LIMIT, None, window, cx);
+        });
+    }
 }
 
 #[derive(Debug)]
@@ -932,5 +966,18 @@ mod tests {
 
         assert!(result.is_err());
         assert!(started.elapsed() < Duration::from_secs(1));
+    }
+
+    #[test]
+    fn gamescope_uses_tighter_artwork_memory_limit() {
+        assert_eq!(memory_cache_limit(false), ARTWORK_MEMORY_CACHE_LIMIT);
+        assert_eq!(
+            memory_cache_limit(true),
+            ARTWORK_GAMESCOPE_MEMORY_CACHE_LIMIT
+        );
+        const {
+            assert!(ARTWORK_GAMESCOPE_INACTIVE_CACHE_LIMIT < ARTWORK_GAMESCOPE_MEMORY_CACHE_LIMIT);
+            assert!(ARTWORK_GAMESCOPE_MEMORY_CACHE_LIMIT < ARTWORK_MEMORY_CACHE_LIMIT);
+        }
     }
 }

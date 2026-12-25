@@ -1220,12 +1220,13 @@ impl Render for LyricsPanel {
                     let time = line.time;
                     let active = self.active_line == Some(index);
                     if !is_highlightable_line(&line_text) {
+                        let paused_for_inactive = crate::playing_indicator::animations_paused(cx);
                         return lyric_gap_visualizer(
                             format!("lyrics-line-{index}"),
                             index,
-                            playing && active && !reduce_motion,
+                            playing && active && !reduce_motion && !paused_for_inactive,
                             active,
-                            reduce_motion,
+                            reduce_motion || paused_for_inactive,
                             lyric_font_size,
                         )
                         .on_click(cx.listener(move |this, _, _, cx| this.seek_to_line(time, cx)))

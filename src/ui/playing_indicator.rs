@@ -12,8 +12,8 @@ use std::{
 };
 
 use gpui::{
-    Animation, AnimationExt as _, AnyElement, App, Bounds, ElementId, canvas, div, ease_in_out,
-    fill, point, prelude::*, px, rgb, size,
+    Animation, AnimationExt as _, AnyElement, App, Bounds, ElementId, Global, canvas, div,
+    ease_in_out, fill, point, prelude::*, px, rgb, size,
 };
 
 use crate::{
@@ -268,6 +268,28 @@ fn sync_blend_at(
     })
 }
 
+struct MainWindowActive(bool);
+
+impl Global for MainWindowActive {}
+
+/// Updates whether the main window currently holds focus.
+pub(crate) fn set_window_active(cx: &mut App, active: bool) {
+    cx.set_global(MainWindowActive(active));
+}
+
+pub(crate) const fn animations_paused_for_inactive(gamescope: bool, window_active: bool) -> bool {
+    gamescope && !window_active
+}
+
+/// True when continuous playback bar animations should pause to avoid
+/// submitting background GPU frames while a fullscreen or VR game has focus.
+pub(crate) fn animations_paused(cx: &App) -> bool {
+    let active = cx
+        .try_global::<MainWindowActive>()
+        .is_none_or(|state| state.0);
+    animations_paused_for_inactive(crate::platform::is_gamescope_session(), active)
+}
+
 /// The index column of a track row. The number gives way to the bars without
 /// changing the column width, so playback moving between rows never reflows
 /// the list.
@@ -294,14 +316,16 @@ pub(crate) fn index_slot(index: usize, playing: RowPlaying, cx: &App) -> AnyElem
         };
     }
 
+    let paused_for_inactive = animations_paused(cx);
     let current = playing.is_current();
     let (mix, _, epoch, in_progress) = sync_blend(
         ("track-index-mix", index),
         if current { 1. } else { 0. },
         0,
-        false,
+        paused_for_inactive,
     );
-    let animating = matches!(playing, RowPlaying::Current { animating: true });
+    let animating =
+        !paused_for_inactive && matches!(playing, RowPlaying::Current { animating: true });
     let slot = column
         .child(
             div()
@@ -314,7 +338,7 @@ pub(crate) fn index_slot(index: usize, playing: RowPlaying, cx: &App) -> AnyElem
                 ("track-index-bars", index),
                 animating,
                 PRIMARY,
-                false,
+                paused_for_inactive,
             )))
         });
     if in_progress {
@@ -663,5 +687,13 @@ mod tests {
             RowPlaying::Other
         );
         assert_eq!(state.status, PlaybackStatus::Empty);
+    }
+
+    #[test]
+    fn inactive_gamescope_window_pauses_continuous_bar_animations() {
+        assert!(super::animations_paused_for_inactive(true, false));
+        assert!(!super::animations_paused_for_inactive(true, true));
+        assert!(!super::animations_paused_for_inactive(false, false));
+        assert!(!super::animations_paused_for_inactive(false, true));
     }
 }

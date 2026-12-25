@@ -260,7 +260,8 @@ fn main() {
                         &displays,
                     ),
                     app_id: Some("ralgruM".into()),
-                    inactive_frame_interval: None,
+                    inactive_frame_interval: platform::is_gamescope_session()
+                        .then_some(std::time::Duration::from_millis(500)),
                     titlebar: Some(TitlebarOptions {
                         title: Some(platform::MAIN_WINDOW_TITLE.into()),
                         appears_transparent: true,
@@ -348,6 +349,18 @@ fn main() {
                         view_on_close
                             .update(cx, |app, cx| app.should_close(window, cx))
                             .unwrap_or(true)
+                    });
+                    playing_indicator::set_window_active(cx, window.is_window_active());
+                    view.update(cx, |_, cx| {
+                        cx.observe_window_activation(window, |_, window, cx| {
+                            let active = window.is_window_active();
+                            playing_indicator::set_window_active(cx, active);
+                            if !active && platform::is_gamescope_session() {
+                                artwork_cache::trim_inactive_global(window, cx);
+                            }
+                            window.refresh();
+                        })
+                        .detach();
                     });
                     diagnostics::event("INFO", "main window construction complete");
                     let root = cx.new(|cx| Root::new(view, window, cx));

@@ -49,6 +49,24 @@ use super::{
 
 pub(crate) const SEEK_SLIDER_STEP: f32 = 0.01;
 pub(crate) const MAX_CONSECUTIVE_AUTO_SKIPS: usize = 5;
+const ACTIVE_POLL_INTERVAL: Duration = Duration::from_millis(250);
+const IDLE_POLL_INTERVAL: Duration = Duration::from_secs(2);
+
+pub(crate) const fn poll_interval_for_state(
+    status: PlaybackStatus,
+    has_pending_work: bool,
+) -> Duration {
+    if has_pending_work
+        || matches!(
+            status,
+            PlaybackStatus::Loading | PlaybackStatus::Playing | PlaybackStatus::Paused
+        )
+    {
+        ACTIVE_POLL_INTERVAL
+    } else {
+        IDLE_POLL_INTERVAL
+    }
+}
 
 pub(crate) struct PlaybackModel {
     pub(crate) state: PlaybackState,
@@ -114,6 +132,7 @@ pub(crate) struct PlaybackModel {
     ai_enrichment_abort: Option<tokio::task::AbortHandle>,
     ai_enrichment_id: u64,
     ai_warning_shown: bool,
+    poll_wake: Arc<tokio::sync::Notify>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -534,6 +553,7 @@ impl PlaybackModel {
             ai_enrichment_abort: None,
             ai_enrichment_id: 0,
             ai_warning_shown: false,
+            poll_wake: Arc::new(tokio::sync::Notify::new()),
         };
         cx.subscribe(&seek_slider, |this, _, event: &SliderEvent, cx| {
             if let SliderEvent::Change(value) = event {
@@ -591,10 +611,16 @@ impl PlaybackModel {
             })
             .detach();
         }
+        let poll_wake = model.poll_wake.clone();
         let executor = cx.background_executor().clone();
         cx.spawn(async move |this, cx| {
             loop {
-                executor.timer(Duration::from_millis(250)).await;
+                let interval = this
+                    .read_with(cx, |this, _| this.poll_interval())
+                    .unwrap_or(IDLE_POLL_INTERVAL);
+                let timer = std::pin::pin!(executor.timer(interval));
+                let wake = std::pin::pin!(poll_wake.notified());
+                futures::future::select(timer, wake).await;
                 if this
                     .update(cx, |this, cx| {
                         this.poll(cx);
@@ -609,7 +635,15 @@ impl PlaybackModel {
         model
     }
 
+    fn poll_interval(&self) -> Duration {
+        poll_interval_for_state(
+            self.state.status,
+            self.pending_output_resume.is_some() || self.wake_stall_probe.is_some(),
+        )
+    }
+
     fn sync_discord(&mut self) {
+        self.poll_wake.notify_one();
         self.discord.playback_changed(&self.state);
         // The media session rides the same lifecycle hooks as Discord presence.
         self.media.playback_changed(&self.state);
@@ -806,6 +840,7 @@ impl PlaybackModel {
     }
 
     fn start(&mut self, generation: u64, cx: &mut Context<Self>) {
+        self.poll_wake.notify_one();
         self.publish_progress(cx);
         let restoring_output = self
             .pending_output_resume

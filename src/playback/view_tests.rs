@@ -2,17 +2,46 @@ use std::cell::RefCell;
 use std::time::Duration;
 
 use super::{
-    DownloadProgress, SEEK_SLIDER_STEP, SeekSliderAction, SeekSliderInteraction, adjacent_track,
-    apply_buffered_progress, apply_download_progress, apply_timeline_suffix_progress,
-    completed_download_size, effective_sink_gain, listen_history_changed_on_completion,
-    listen_history_scope_matches, media_play_should_toggle, pause_silently, player_format_label,
-    quality_label, seek_slider_accessibility_commit, seek_slider_action,
+    ACTIVE_POLL_INTERVAL, DownloadProgress, IDLE_POLL_INTERVAL, SEEK_SLIDER_STEP, SeekSliderAction,
+    SeekSliderInteraction, adjacent_track, apply_buffered_progress, apply_download_progress,
+    apply_timeline_suffix_progress, completed_download_size, effective_sink_gain,
+    listen_history_changed_on_completion, listen_history_scope_matches, media_play_should_toggle,
+    pause_silently, player_format_label, poll_interval_for_state, quality_label,
+    seek_slider_accessibility_commit, seek_slider_action,
 };
 use crate::playback::fade::{USER_FADE_DURATION, USER_FADE_SETTLE_TIMEOUT};
 use crate::playback::progressive::TimelineSuffixState;
 use crate::playback::{PlaybackProvider, PlaybackState, PlaybackStatus, PlaybackTrack};
 
 use gpui_component::slider::{SliderEvent, SliderValue};
+
+#[test]
+fn idle_playback_backs_off_transport_poll_interval() {
+    assert_eq!(
+        poll_interval_for_state(PlaybackStatus::Empty, false),
+        IDLE_POLL_INTERVAL
+    );
+    assert_eq!(
+        poll_interval_for_state(PlaybackStatus::Ended, false),
+        IDLE_POLL_INTERVAL
+    );
+    assert_eq!(
+        poll_interval_for_state(PlaybackStatus::Empty, true),
+        ACTIVE_POLL_INTERVAL
+    );
+    assert_eq!(
+        poll_interval_for_state(PlaybackStatus::Loading, false),
+        ACTIVE_POLL_INTERVAL
+    );
+    assert_eq!(
+        poll_interval_for_state(PlaybackStatus::Playing, false),
+        ACTIVE_POLL_INTERVAL
+    );
+    assert_eq!(
+        poll_interval_for_state(PlaybackStatus::Paused, false),
+        ACTIVE_POLL_INTERVAL
+    );
+}
 
 #[test]
 fn paused_playback_keeps_the_effective_sink_gain_silent() {

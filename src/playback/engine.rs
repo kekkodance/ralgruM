@@ -36,6 +36,9 @@ use super::standby::{PreparedSource, ProgressiveSeek, SinkProbe};
 
 pub(crate) type DecodedSource = Box<dyn Source + Send>;
 
+#[cfg(target_os = "linux")]
+const LINUX_PREFERRED_SAMPLE_RATE: u32 = 48_000;
+
 fn channel_count(channels: u16) -> rodio::ChannelCount {
     rodio::ChannelCount::new(channels).expect("decoded audio always has at least one channel")
 }
@@ -244,6 +247,10 @@ pub(crate) struct RodioEngine {
 
 impl Drop for RodioEngine {
     fn drop(&mut self) {
+        #[cfg(target_os = "linux")]
+        if let Some(stream) = self.stream.as_mut() {
+            stream.log_on_drop(false);
+        }
         if matches!(self.output_target, AudioOutputTarget::AsioDriver(_)) {
             // A stream that slept through a system sleep is wedged: its
             // driver object is poisoned, and dropping its callbacks can
@@ -274,9 +281,23 @@ impl RodioEngine {
         let stream = Self::open_output_stream(&output_target)?;
         #[cfg(windows)]
         Self::register_driver_reset_listener();
-        let sink = Arc::new(Player::connect_new(stream.mixer()));
+        #[cfg(target_os = "linux")]
+        let (stream, sink) = {
+            // Probe succeeded; drop the idle stream until audio actually loads
+            // so PipeWire/ALSA does not keep an empty playback node awake.
+            let mut stream = stream;
+            stream.log_on_drop(false);
+            drop(stream);
+            let (sink, _queue) = Player::new();
+            (None, Arc::new(sink))
+        };
+        #[cfg(not(target_os = "linux"))]
+        let (stream, sink) = {
+            let sink = Arc::new(Player::connect_new(stream.mixer()));
+            (Some(stream), sink)
+        };
         Ok(Self {
-            stream: Some(stream),
+            stream,
             retired_streams: Vec::new(),
             retired_sinks: Vec::new(),
             stream_slept_through: false,
@@ -300,6 +321,56 @@ impl RodioEngine {
         })
     }
 
+    #[cfg(target_os = "linux")]
+    fn ensure_stream_ready(&mut self) {
+        if self.stream.is_some() {
+            return;
+        }
+        match Self::open_output_stream(&self.output_target) {
+            Ok(stream) => self.stream = Some(stream),
+            Err(error) if matches!(self.output_target, AudioOutputTarget::Device(_)) => {
+                diagnostics::event(
+                    "WARN",
+                    format!(
+                        "the selected output could not be reopened, using the system default: {error}"
+                    ),
+                );
+                if let Ok(stream) = Self::open_output_stream(&AudioOutputTarget::SystemDefault) {
+                    self.output_target = AudioOutputTarget::SystemDefault;
+                    self.stream = Some(stream);
+                }
+            }
+            Err(error) => {
+                diagnostics::event(
+                    "WARN",
+                    format!("audio output stream could not be reopened: {error}"),
+                );
+            }
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    fn release_idle_stream(&mut self) {
+        let (idle_sink, _queue) = Player::new();
+        idle_sink.set_volume(self.sink.volume());
+        self.sink = Arc::new(idle_sink);
+        if let Some(mut stream) = self.stream.take() {
+            stream.log_on_drop(false);
+            drop(stream);
+        }
+    }
+
+    fn connect_new_sink(&mut self) -> Arc<Player> {
+        #[cfg(target_os = "linux")]
+        self.ensure_stream_ready();
+        if let Some(stream) = self.stream.as_ref() {
+            Arc::new(Player::connect_new(stream.mixer()))
+        } else {
+            let (sink, _queue) = Player::new();
+            Arc::new(sink)
+        }
+    }
+
     /// Registers the process-global ASIO driver message listener exactly
     /// once; the driver invokes it from its own thread when it needs a reset
     /// or resync, such as after a system sleep.
@@ -318,10 +389,32 @@ impl RodioEngine {
 
     fn open_output_stream(target: &AudioOutputTarget) -> Result<MixerDeviceSink, String> {
         match target {
-            AudioOutputTarget::SystemDefault => DeviceSinkBuilder::open_default_sink()
-                .map_err(|_| "No usable audio output device was found".to_string()),
+            AudioOutputTarget::SystemDefault => Self::open_default_output_stream(),
             AudioOutputTarget::Device(name) => Self::open_device_output_stream(name),
             AudioOutputTarget::AsioDriver(name) => Self::open_asio_output_stream(name),
+        }
+    }
+
+    fn open_default_output_stream() -> Result<MixerDeviceSink, String> {
+        #[cfg(target_os = "linux")]
+        {
+            // PipeWire runs at 48 kHz natively on SteamOS and most Linux
+            // desktops; requesting 48 kHz avoids continuous 44.1 -> 48 kHz
+            // resampling while still falling back if a device refuses it.
+            DeviceSinkBuilder::from_default_device()
+                .and_then(|builder| {
+                    builder
+                        .with_sample_rate(sample_rate(LINUX_PREFERRED_SAMPLE_RATE))
+                        .with_error_callback(log_output_stream_error)
+                        .open_sink_or_fallback()
+                })
+                .or_else(|_| DeviceSinkBuilder::open_default_sink())
+                .map_err(|_| "No usable audio output device was found".to_string())
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            DeviceSinkBuilder::open_default_sink()
+                .map_err(|_| "No usable audio output device was found".to_string())
         }
     }
 
@@ -362,6 +455,7 @@ impl RodioEngine {
         let stream = DeviceSinkBuilder::from_device(bridge)
             .and_then(|builder| {
                 builder
+                    .with_sample_rate(sample_rate(LINUX_PREFERRED_SAMPLE_RATE))
                     .with_error_callback(log_output_stream_error)
                     .open_sink_or_fallback()
             })
@@ -805,9 +899,7 @@ impl RodioEngine {
         if self.stream_slept_through {
             self.retired_sinks.push(self.sink.clone());
         }
-        let sink = Arc::new(Player::connect_new(
-            self.stream.as_ref().expect("stream present").mixer(),
-        ));
+        let sink = self.connect_new_sink();
         sink.set_volume(volume);
         sink.append(self.wrap_source(source));
         if should_pause {
@@ -1391,9 +1483,7 @@ impl AudioEngine for RodioEngine {
             // drains it on the slept-through driver's callback thread.
             self.retired_sinks.push(self.sink.clone());
         }
-        self.sink = Arc::new(Player::connect_new(
-            self.stream.as_ref().expect("stream present").mixer(),
-        ));
+        self.sink = self.connect_new_sink();
         self.sink.set_volume(volume);
         self.transport_gain.reset(1.0);
         crate::plugins::minimeters::tap::set_volume(volume);
@@ -1439,6 +1529,8 @@ impl AudioEngine for RodioEngine {
         self.front_reopen = None;
         self.standby_reopen = None;
         self.sink.stop();
+        #[cfg(target_os = "linux")]
+        self.release_idle_stream();
         crate::plugins::minimeters::tap::clear();
     }
     fn seek(&mut self, position: Duration) -> Result<SeekOutcome, String> {
@@ -1619,6 +1711,13 @@ impl AudioEngine for RodioEngine {
             // the same driver, or the shared interface state is torn down
             // mid-open and both sessions click or die.
             self.stream = Some(stream);
+            #[cfg(target_os = "linux")]
+            {
+                let mut old = old;
+                old.log_on_drop(false);
+                drop(old);
+            }
+            #[cfg(not(target_os = "linux"))]
             if matches!(self.output_target, AudioOutputTarget::AsioDriver(_)) {
                 crate::playback::asio_thread::drop_asio_streams(vec![old]);
             }
@@ -1656,10 +1755,15 @@ impl AudioEngine for RodioEngine {
                 );
                 self.position_base = position;
                 sink.pause();
+                self.sink = sink;
             } else {
                 sink.pause();
+                self.sink = sink;
+                #[cfg(target_os = "linux")]
+                if !recovered_shell {
+                    self.release_idle_stream();
+                }
             }
-            self.sink = sink;
         }
         let label = match &target {
             AudioOutputTarget::SystemDefault => "the system default".to_owned(),

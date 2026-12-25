@@ -335,6 +335,7 @@ pub(crate) struct AudioCache {
     max_bytes: Arc<AtomicU64>,
     generation: Arc<AtomicU64>,
     revision: Arc<AtomicU64>,
+    revision_signal: Arc<tokio::sync::watch::Sender<u64>>,
     jobs: Arc<Mutex<HashSet<String>>>,
     locks: Arc<Vec<Mutex<()>>>,
     maintenance: Arc<Mutex<()>>,
@@ -346,11 +347,13 @@ pub(crate) struct AudioCache {
 impl AudioCache {
     pub(crate) fn new(directory: PathBuf, limit_mb: u64) -> Self {
         let limit_mb = normalize_limit_mb(limit_mb);
+        let (revision_signal, _) = tokio::sync::watch::channel(0_u64);
         Self {
             directory,
             max_bytes: Arc::new(AtomicU64::new(limit_mb.saturating_mul(1024 * 1024))),
             generation: Arc::new(AtomicU64::new(0)),
             revision: Arc::new(AtomicU64::new(0)),
+            revision_signal: Arc::new(revision_signal),
             jobs: Arc::new(Mutex::new(HashSet::new())),
             locks: Arc::new((0..32).map(|_| Mutex::new(())).collect()),
             maintenance: Arc::new(Mutex::new(())),
@@ -382,8 +385,12 @@ impl AudioCache {
     pub(crate) fn revision(&self) -> u64 {
         self.revision.load(Ordering::Relaxed)
     }
+    pub(crate) fn subscribe_revision(&self) -> tokio::sync::watch::Receiver<u64> {
+        self.revision_signal.subscribe()
+    }
     fn bump_revision(&self) {
-        self.revision.fetch_add(1, Ordering::Relaxed);
+        let next = self.revision.fetch_add(1, Ordering::Relaxed) + 1;
+        let _ = self.revision_signal.send(next);
     }
     pub(crate) fn cancel(&self) {
         self.generation.fetch_add(1, Ordering::SeqCst);

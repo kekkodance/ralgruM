@@ -1,4 +1,4 @@
-use std::{sync::Arc, time::Duration};
+use std::sync::Arc;
 
 use gpui::{
     AnyElement, Context, Entity, FontWeight, IntoElement, KeyDownEvent, ListAlignment, ListState,
@@ -27,7 +27,6 @@ use crate::{
     theme::{FOREGROUND, MUTED},
 };
 
-const CACHE_REFRESH_INTERVAL: Duration = Duration::from_millis(500);
 const CACHE_CONTENT_BOTTOM_PADDING_PX: f32 = 16.;
 pub(crate) const CACHE_ICON: LocalIcon = LocalIcon::HardDrive;
 
@@ -72,10 +71,9 @@ impl CacheView {
         })
         .detach();
 
-        let executor = cx.background_executor().clone();
+        let mut revisions = cache.subscribe_revision();
         let watcher = cx.spawn(async move |this, cx| {
-            loop {
-                executor.timer(CACHE_REFRESH_INTERVAL).await;
+            while revisions.changed().await.is_ok() {
                 if this
                     .update(cx, |this, cx| this.refresh_if_needed(cx))
                     .is_err()
