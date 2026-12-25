@@ -29,10 +29,10 @@ runs:
       uses: actions/cache/restore@v6
       with:
         path: ${{ runner.temp }}/apt-archives
-        key: apt-${{ runner.os }}-${{ runner.arch }}-${{ inputs.cache-key }}-${{ steps.apt-cache-week.outputs.week }}-${{ hashFiles('.github/actions/setup-linux/action.yml') }}
+        key: apt-${{ runner.os }}-${{ runner.arch }}-${{ steps.apt-cache-week.outputs.week }}-${{ hashFiles('.github/actions/setup-linux/action.yml') }}
         restore-keys: |
-          apt-${{ runner.os }}-${{ runner.arch }}-${{ inputs.cache-key }}-${{ steps.apt-cache-week.outputs.week }}-
-          apt-${{ runner.os }}-${{ runner.arch }}-${{ inputs.cache-key }}-
+          apt-${{ runner.os }}-${{ runner.arch }}-${{ steps.apt-cache-week.outputs.week }}-
+          apt-${{ runner.os }}-${{ runner.arch }}-
 
     - name: Install Linux build dependencies
       shell: bash
@@ -88,9 +88,13 @@ runs:
       env:
         PRIVATE_TOKEN: ${{ inputs.private-token }}
       run: |
+        set -euo pipefail
+        cleanup() {
+          git config --global --unset-all url."https://${PRIVATE_TOKEN}@github.com/".insteadOf || true
+        }
+        trap cleanup EXIT
         git config --global url."https://${PRIVATE_TOKEN}@github.com/".insteadOf "https://github.com/"
         git submodule update --init --recursive src/murglar_backend/implementation
-        git config --global --unset url."https://${PRIVATE_TOKEN}@github.com/".insteadOf
 
     - name: Install stable Rust
       uses: dtolnay/rust-toolchain@stable
@@ -98,5 +102,5 @@ runs:
     - name: Cache Cargo dependencies
       uses: Swatinem/rust-cache@v2
       with:
-        key: ${{ inputs.cache-key }}
-        save-if: ${{ inputs.cache-save-if != '' && inputs.cache-save-if }}
+        shared-key: ${{ inputs.cache-key }}
+        save-if: ${{ inputs.cache-save-if == '' || inputs.cache-save-if == 'true' }}

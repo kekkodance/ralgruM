@@ -58,6 +58,8 @@ jobs:
 
       - name: Cache Cargo dependencies
         uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: release
 
       - name: Test the full application with the private backend
         run: cargo test --locked --all-targets
@@ -128,7 +130,7 @@ jobs:
         uses: ./.github/actions/setup-linux
         with:
           private-token: ${{ secrets.MURGLAR_PRIVATE_REPO_TOKEN }}
-          cache-key: full-build-linux
+          cache-key: full-linux
 
       - name: Test the full application with the private backend
         run: cargo test --locked --all-targets
