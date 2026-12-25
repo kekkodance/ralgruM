@@ -9,6 +9,10 @@ default-run = "ralgruM"
 name = "ralgruM"
 path = "src/main.rs"
 
+[[bin]]
+name = "ralgrum-auth-webview"
+path = "src/bin/ralgrum_auth_webview.rs"
+
 [features]
 default = []
 live-soundcloud-tests = []

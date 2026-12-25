@@ -879,3 +879,11 @@ fn enqueue_actions_auto_play_when_playback_status_is_ended() {
     let _next_gen = state.next().unwrap();
     assert_eq!(state.current_id(), Some("track-1"));
 }
+
+#[test]
+fn poll_progress_is_suppressed_while_background_ui_is_suspended_without_popout() {
+    assert!(super::should_publish_progress_on_poll(false, false));
+    assert!(super::should_publish_progress_on_poll(false, true));
+    assert!(!super::should_publish_progress_on_poll(true, false));
+    assert!(super::should_publish_progress_on_poll(true, true));
+}

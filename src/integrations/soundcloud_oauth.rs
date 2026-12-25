@@ -13,7 +13,7 @@ use super::http::read_response_limited;
 use crate::search::DEEZER_USER_AGENT;
 
 pub(crate) const DESKTOP_CLIENT_ID: &str = "emAJdGEj1mm9yjoCD2jkixmgqrGIyfpi";
-pub(crate) const MOBILE_CLIENT_ID: &str = "SSdQ80vM8nLPhbDBylHl2JFK6ElhBr9B";
+pub(crate) const MOBILE_CLIENT_ID: &str = crate::service_auth_webview::SOUNDCLOUD_MOBILE_CLIENT_ID;
 pub(crate) const TOKEN_ENDPOINTS: [&str; 2] = [
     "https://secure.soundcloud.com/oauth/token",
     "https://api-auth.soundcloud.com/oauth/token",

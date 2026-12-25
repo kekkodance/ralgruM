@@ -68,6 +68,13 @@ pub(crate) const fn poll_interval_for_state(
     }
 }
 
+pub(crate) const fn should_publish_progress_on_poll(
+    background_ui_suspended: bool,
+    sidebar_detached: bool,
+) -> bool {
+    !background_ui_suspended || sidebar_detached
+}
+
 pub(crate) struct PlaybackModel {
     pub(crate) state: PlaybackState,
     account: Entity<AccountState>,
@@ -133,6 +140,7 @@ pub(crate) struct PlaybackModel {
     ai_enrichment_id: u64,
     ai_warning_shown: bool,
     poll_wake: Arc<tokio::sync::Notify>,
+    background_ui_suspended: bool,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -554,6 +562,7 @@ impl PlaybackModel {
             ai_enrichment_id: 0,
             ai_warning_shown: false,
             poll_wake: Arc::new(tokio::sync::Notify::new()),
+            background_ui_suspended: false,
         };
         cx.subscribe(&seek_slider, |this, _, event: &SliderEvent, cx| {
             if let SliderEvent::Change(value) = event {
@@ -1484,6 +1493,17 @@ impl PlaybackModel {
         cx.notify();
     }
 
+    pub(crate) fn set_background_ui_suspended(&mut self, suspended: bool, cx: &mut Context<Self>) {
+        if self.background_ui_suspended == suspended {
+            return;
+        }
+        self.background_ui_suspended = suspended;
+        if !suspended {
+            self.poll_wake.notify_one();
+            self.publish_progress(cx);
+        }
+    }
+
     /// Publish the transport snapshot without invalidating the whole playback
     /// model. Views that only care about track identity stay on the model's
     /// discrete lifecycle notifications.
@@ -1495,6 +1515,15 @@ impl PlaybackModel {
                 cx.notify();
             }
         });
+    }
+
+    fn publish_progress_on_poll(&mut self, cx: &mut Context<Self>) {
+        if should_publish_progress_on_poll(
+            self.background_ui_suspended,
+            self.state.right_sidebar_popped().is_some(),
+        ) {
+            self.publish_progress(cx);
+        }
     }
 
     fn poll(&mut self, cx: &mut Context<Self>) {
@@ -1515,7 +1544,7 @@ impl PlaybackModel {
         apply_buffered_progress(&mut self.state, progress, timeline_suffix);
         match self.state.status {
             PlaybackStatus::Loading => {
-                self.publish_progress(cx);
+                self.publish_progress_on_poll(cx);
                 if completed_audio_info {
                     cx.notify();
                 }
@@ -1553,7 +1582,7 @@ impl PlaybackModel {
                 }
                 let (deferred_seek, position, ended, completion) = {
                     let Ok(engine) = self.engine.as_mut() else {
-                        self.publish_progress(cx);
+                        self.publish_progress_on_poll(cx);
                         if completed_audio_info {
                             cx.notify();
                         }
@@ -1588,7 +1617,7 @@ impl PlaybackModel {
                     }
                 };
                 self.state.position = position;
-                self.publish_progress(cx);
+                self.publish_progress_on_poll(cx);
                 if self.wake_stall_probe.is_some() && self.check_wake_stall(position, cx) {
                     return;
                 }
@@ -1629,10 +1658,10 @@ impl PlaybackModel {
                 if self.state.status == PlaybackStatus::Playing {
                     self.advance_standby(cx);
                 }
-                self.publish_progress(cx);
+                self.publish_progress_on_poll(cx);
             }
             _ => {
-                self.publish_progress(cx);
+                self.publish_progress_on_poll(cx);
                 if completed_audio_info {
                     cx.notify();
                 }

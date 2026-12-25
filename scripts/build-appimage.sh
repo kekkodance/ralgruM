@@ -39,6 +39,18 @@ declare -A TYPE2_RUNTIME_SHA256=(
 
 binary="$root/target/release/ralgruM"
 [ -x "$binary" ] || { echo "Missing release binary at $binary" >&2; exit 1; }
+auth_helper_binary="$root/target/release/ralgrum-auth-webview"
+[ -x "$auth_helper_binary" ] || { echo "Missing auth helper binary at $auth_helper_binary" >&2; exit 1; }
+if command -v readelf >/dev/null 2>&1; then
+  if readelf -d "$binary" | grep -F -q 'libwebkit2gtk'; then
+    echo "Main binary $binary must not link libwebkit2gtk directly" >&2
+    exit 1
+  fi
+  readelf -d "$auth_helper_binary" | grep -F -q 'libwebkit2gtk' || {
+    echo "Auth helper binary $auth_helper_binary does not link libwebkit2gtk" >&2
+    exit 1
+  }
+fi
 command -v zsyncmake >/dev/null 2>&1 || {
   echo "Missing zsyncmake; install zsync before packaging" >&2
   exit 1
@@ -131,6 +143,7 @@ appdir="$workdir/AppDir"
 mkdir -p "$appdir/usr/bin" "$appdir/usr/share/applications" "$appdir/usr/share/icons/hicolor/512x512/apps"
 
 install -m 0755 "$binary" "$appdir/usr/bin/ralgruM"
+install -m 0755 "$auth_helper_binary" "$appdir/usr/bin/ralgrum-auth-webview"
 install -m 0644 "$root/assets/app-icon-512.png" "$appdir/usr/share/icons/hicolor/512x512/apps/ralgruM.png"
 cat > "$appdir/usr/share/applications/ralgruM.desktop" <<EOF
 [Desktop Entry]
@@ -210,6 +223,8 @@ chmod +x "$linuxdeploy"
 # running linuxdeploy again would rescan and potentially replace it.
 DEPLOY_GTK_VERSION=3 NO_STRIP=true "$linuxdeploy" \
   --appdir "$appdir" \
+  --executable "$appdir/usr/bin/ralgruM" \
+  --executable "$appdir/usr/bin/ralgrum-auth-webview" \
   --desktop-file "$appdir/usr/share/applications/ralgruM.desktop" \
   --icon-file "$appdir/usr/share/icons/hicolor/512x512/apps/ralgruM.png" \
   --library "$appindicator_library" \

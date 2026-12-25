@@ -673,6 +673,12 @@ impl RalgrumApp {
         }
     }
 
+    pub(crate) fn set_background_ui_suspended(&mut self, suspended: bool, cx: &mut App) {
+        self.playback.update(cx, |playback, cx| {
+            playback.set_background_ui_suspended(suspended, cx);
+        });
+    }
+
     /// Applies the close-to-tray policy for a main-window close request.
     /// Returns `true` when the window should actually close. Both the native
     /// close path and the custom Linux titlebar button route through here so
@@ -684,7 +690,15 @@ impl RalgrumApp {
         if crate::tray::should_hide_on_close(keep_running, crate::tray::is_installed(cx))
             && !crate::tray::quit_requested(cx)
         {
+            self.set_background_ui_suspended(true, cx);
+            crate::artwork_cache::trim_inactive_global(window, cx);
             crate::tray::hide_window(window);
+            #[cfg(target_os = "linux")]
+            cx.background_executor()
+                .spawn(async {
+                    crate::platform::linux_allocator::trim_unused_heap();
+                })
+                .detach();
             return false;
         }
         // The popout is an independent window. Leaving it open would keep the

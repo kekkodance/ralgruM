@@ -117,23 +117,12 @@ fn start_browser_link_pump(
 fn main() {
     #[cfg(target_os = "linux")]
     platform::linux_allocator::configure_startup();
-    #[cfg(target_os = "linux")]
-    let webkit_dmabuf_defaulted = platform::linux_webkit::disable_dmabuf_renderer_if_unset();
     if updater::helper::dispatch() {
         return;
     }
     let update_confirmation = updater::helper::confirmation_id();
     diagnostics::init();
     diagnostics::event("INFO", "startup begin");
-    #[cfg(target_os = "linux")]
-    diagnostics::event(
-        "INFO",
-        if webkit_dmabuf_defaulted {
-            "WebKit DMA-BUF renderer disabled for Linux compatibility"
-        } else {
-            "WebKit DMA-BUF renderer left at the configured environment value"
-        },
-    );
     let update_handoff_error = updater::helper::take_last_error();
     #[cfg(target_os = "linux")]
     platform::linux_protocol::sync_registration();
@@ -352,15 +341,22 @@ fn main() {
                             .update(cx, |app, cx| app.should_close(window, cx))
                             .unwrap_or(true)
                     });
-                    playing_indicator::set_window_active(cx, window.is_window_active());
+                    let initially_active = window.is_window_active();
+                    playing_indicator::set_window_active(cx, initially_active);
+                    if !initially_active && platform::is_gamescope_session() {
+                        view.update(cx, |app, cx| app.set_background_ui_suspended(true, cx));
+                    }
                     view.update(cx, |_, cx| {
-                        cx.observe_window_activation(window, |_, window, cx| {
+                        cx.observe_window_activation(window, |app, window, cx| {
                             let active = window.is_window_active();
                             playing_indicator::set_window_active(cx, active);
+                            if active {
+                                app.set_background_ui_suspended(false, cx);
+                            } else if platform::is_gamescope_session() {
+                                app.set_background_ui_suspended(true, cx);
+                                artwork_cache::trim_inactive_global(window, cx);
+                            }
                             if !active {
-                                if platform::is_gamescope_session() {
-                                    artwork_cache::trim_inactive_global(window, cx);
-                                }
                                 #[cfg(target_os = "linux")]
                                 cx.background_executor()
                                     .spawn(async {

@@ -1,18 +1,19 @@
 use crate::service_auth::Service;
 
-#[derive(Debug)]
-pub(crate) struct BrowserCredentials {
-    pub(crate) desktop: String,
-    pub(crate) mobile_authorization: Option<MobileAuthorization>,
-    pub(crate) soundcloud_cookies: Option<String>,
-    pub(crate) soundcloud_refresh_token: Option<String>,
-    pub(crate) deezer_cookies: Option<String>,
-}
+#[path = "service_auth_webview_shared.rs"]
+mod webview_shared;
 
-#[derive(Debug)]
-pub(crate) struct MobileAuthorization {
-    pub(crate) code: String,
-    pub(crate) verifier: String,
+pub(crate) use webview_shared::{
+    BrowserCredentials, MobileAuthorization, SOUNDCLOUD_MOBILE_CLIENT_ID,
+};
+
+impl From<Service> for webview_shared::AuthService {
+    fn from(service: Service) -> Self {
+        match service {
+            Service::Deezer => Self::Deezer,
+            Service::SoundCloud => Self::SoundCloud,
+        }
+    }
 }
 
 /// Helpers shared by every platform backend of the sign-in webview: the
@@ -24,125 +25,44 @@ pub(crate) struct MobileAuthorization {
 mod shared {
     #[cfg(windows)]
     use std::path::PathBuf;
-    use std::{collections::HashMap, time::Duration};
+    #[cfg(windows)]
+    use std::time::Duration;
     #[cfg(any(windows, test))]
     use std::{path::Path, time::SystemTime};
 
-    use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
-    use sha2::{Digest, Sha256};
-    use url::Url;
-    use uuid::Uuid;
+    #[cfg(windows)]
+    use crate::service_auth::Service;
 
-    use crate::{service_auth::Service, soundcloud_oauth::MOBILE_CLIENT_ID};
+    #[cfg(windows)]
+    pub(super) use super::webview_shared::{
+        COOKIE_CONSENT_REJECTION_SCRIPT, DEEZER_COOKIE_URL, LOGIN_TIMEOUT, POLL_INTERVAL,
+        SOUNDCLOUD_COOKIE_URL, SOUNDCLOUD_MOBILE_COOKIE_URL,
+    };
+    #[cfg(any(windows, test))]
+    pub(super) use super::webview_shared::{
+        DEEZER_CHALLENGE_COOKIE_SCRIPT, is_soundcloud_redirect, navigation_allowed, pkce_pair,
+        soundcloud_authorization_code, soundcloud_authorize_url, soundcloud_refresh_token,
+    };
 
-    pub(super) const DEEZER_LOGIN_URL: &str =
-        "https://www.deezer.com/login?redirect_type=page&redirect_link=%2Faccount%2F";
-    pub(super) const DEEZER_COOKIE_URL: &str = "https://www.deezer.com/";
-    pub(super) const SOUNDCLOUD_LOGIN_URL: &str = "https://soundcloud.com/signin";
-    pub(super) const SOUNDCLOUD_COOKIE_URL: &str = "https://soundcloud.com/";
-    pub(super) const SOUNDCLOUD_REFRESH_COOKIE_NAME: &str = "oauth_refresh_token";
-    pub(super) const SOUNDCLOUD_MOBILE_COOKIE_URL: &str = "https://api-mobile.soundcloud.com/";
-    pub(super) const SOUNDCLOUD_AUTHORIZE_URL: &str = "https://secure.soundcloud.com/authorize";
-    pub(super) const SOUNDCLOUD_MOBILE_CLIENT_ID: &str = MOBILE_CLIENT_ID;
-    pub(super) const SOUNDCLOUD_MOBILE_REDIRECT_URI: &str = "sc://auth";
-    pub(super) const LOGIN_TIMEOUT: Duration = Duration::from_secs(600);
-    pub(super) const POLL_INTERVAL: Duration = Duration::from_millis(500);
-
-    pub(super) const COOKIE_CONSENT_REJECTION_SCRIPT: &str =
-        include_str!("service_auth_cookie_consent.js");
-    /// Deezer only: keeps the Akamai challenge iframe on the initial `sec_cpt`
-    /// prefix when HTTP/2 responses rotate the cookie mid-challenge.
-    pub(super) const DEEZER_CHALLENGE_COOKIE_SCRIPT: &str =
-        include_str!("service_auth_deezer_challenge.js");
-
+    #[cfg(windows)]
     pub(super) fn login_url(service: Service) -> &'static str {
-        match service {
-            Service::Deezer => DEEZER_LOGIN_URL,
-            Service::SoundCloud => SOUNDCLOUD_LOGIN_URL,
-        }
+        super::webview_shared::login_url(service.into())
     }
 
+    #[cfg(windows)]
     pub(super) fn cookie_url(service: Service) -> &'static str {
-        match service {
-            Service::Deezer => DEEZER_COOKIE_URL,
-            Service::SoundCloud => SOUNDCLOUD_COOKIE_URL,
-        }
+        super::webview_shared::cookie_url(service.into())
     }
 
+    #[cfg(windows)]
     pub(super) fn cookie_name(service: Service) -> &'static str {
-        match service {
-            Service::Deezer => "arl",
-            Service::SoundCloud => "oauth_token",
-        }
+        super::webview_shared::cookie_name(service.into())
     }
 
-    /// Extracts the rotating SoundCloud refresh cookie from a harvested
-    /// soundcloud.com cookie list. The access token cookie is polled
-    /// separately because the refresh cookie may appear a moment later.
-    pub(super) fn soundcloud_refresh_token<'a>(
-        cookies: impl IntoIterator<Item = (&'a str, &'a str)>,
-    ) -> Option<String> {
-        cookies
-            .into_iter()
-            .find(|(name, _)| *name == SOUNDCLOUD_REFRESH_COOKIE_NAME)
-            .map(|(_, value)| value.trim().to_owned())
-            .filter(|value| !value.is_empty())
-    }
-
-    pub(super) fn navigation_allowed(raw_url: &str) -> bool {
-        Url::parse(raw_url)
-            .map(|url| matches!(url.scheme(), "https" | "about"))
-            .unwrap_or(false)
-    }
-
-    pub(super) fn is_soundcloud_redirect(raw_url: &str) -> bool {
-        Url::parse(raw_url)
-            .map(|url| url.scheme() == "sc" && url.host_str() == Some("auth"))
-            .unwrap_or(false)
-    }
-
-    pub(super) fn pkce_pair() -> (String, String) {
-        let verifier = format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple());
-        let challenge = URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()));
-        (verifier, challenge)
-    }
-
-    pub(super) fn soundcloud_authorize_url(challenge: &str, state: &str) -> Result<String, String> {
-        let mut url = Url::parse(SOUNDCLOUD_AUTHORIZE_URL).map_err(|error| error.to_string())?;
-        url.query_pairs_mut()
-            .append_pair("client_id", SOUNDCLOUD_MOBILE_CLIENT_ID)
-            .append_pair("redirect_uri", SOUNDCLOUD_MOBILE_REDIRECT_URI)
-            .append_pair("response_type", "code")
-            .append_pair("code_challenge", challenge)
-            .append_pair("code_challenge_method", "S256")
-            .append_pair("state", state)
-            .append_pair("scope", "non-expiring")
-            .append_pair("display", "popup");
-        Ok(url.into())
-    }
-
-    pub(super) fn soundcloud_authorization_code(
-        raw_url: &str,
-        expected_state: &str,
-    ) -> Result<String, String> {
-        let url = Url::parse(raw_url).map_err(|_| "SoundCloud returned an invalid redirect.")?;
-        let parameters = url.query_pairs().collect::<HashMap<_, _>>();
-        if parameters.get("state").map(|value| value.as_ref()) != Some(expected_state) {
-            return Err("SoundCloud returned an invalid mobile authorization state.".into());
-        }
-        parameters
-            .get("code")
-            .map(|value| value.trim().to_owned())
-            .filter(|value| !value.is_empty())
-            .ok_or_else(|| "SoundCloud did not return a mobile authorization code.".into())
-    }
-
+    #[cfg(windows)]
     impl Service {
         pub(super) fn display_name(self) -> &'static str {
-            match self {
-                Self::Deezer => "Deezer",
-                Self::SoundCloud => "SoundCloud",
-            }
+            super::webview_shared::AuthService::from(self).display_name()
         }
     }
 
@@ -684,660 +604,123 @@ pub(crate) async fn login(_service: Service) -> Result<BrowserCredentials, Strin
     Err("Embedded service sign-in is currently supported only on Windows and Linux.".into())
 }
 
+#[cfg(any(target_os = "linux", test))]
+fn helper_path_for_executable(exe: &std::path::Path) -> Option<std::path::PathBuf> {
+    exe.parent()
+        .map(|dir| dir.join(webview_shared::HELPER_BINARY_NAME))
+}
+
 #[cfg(target_os = "linux")]
 mod platform {
-    use std::cell::RefCell;
-    use std::sync::mpsc;
-    use std::time::Instant;
+    use std::io::{BufRead as _, BufReader, Read as _};
+    use std::path::PathBuf;
+    use std::process::{Command, Stdio};
 
-    use gtk::glib::{self, ControlFlow, Propagation, SourceId};
-    use gtk::prelude::*;
-    use gtk::{Window as GtkWindow, WindowPosition, WindowType};
-    use wry::{PageLoadEvent, WebView, WebViewBuilder, WebViewBuilderExtUnix, WebViewExtUnix};
+    use super::webview_shared::{AuthService, parse_diagnostic_line, parse_helper_response};
+    use super::{BrowserCredentials, Service, helper_path_for_executable};
 
-    use crate::platform::gtk_host;
-
-    use super::shared::{
-        COOKIE_CONSENT_REJECTION_SCRIPT, DEEZER_CHALLENGE_COOKIE_SCRIPT, DEEZER_COOKIE_URL,
-        LOGIN_TIMEOUT, POLL_INTERVAL, SOUNDCLOUD_COOKIE_URL, SOUNDCLOUD_MOBILE_COOKIE_URL,
-        cookie_name, cookie_url, is_soundcloud_redirect, login_url, navigation_allowed, pkce_pair,
-        soundcloud_authorization_code, soundcloud_authorize_url, soundcloud_refresh_token,
-    };
-    use super::{BrowserCredentials, MobileAuthorization, Service};
-
-    /// SoundCloud's DataDome challenge rejects WebKitGTK's native user agent
-    /// and the hard-coded `Chrome/300.0.0.0` quirk WebKit applies to
-    /// `soundcloud.com`. The AppImage build removes that quirk from the
-    /// bundled WebKit, so this Safari user agent reaches both the HTTP
-    /// requests and `navigator.userAgent`. Keep it in sync with the platform
-    /// reported by `SOUNDCLOUD_SAFARI_SPOOF_SCRIPT`.
-    const SOUNDCLOUD_USER_AGENT: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.6 Safari/605.1.15";
-
-    /// WebKitGTK reports `Linux x86_64` even when the user agent says
-    /// macOS. DataDome compares the two, so make the JavaScript platform
-    /// match the user agent before any page script runs. The vendor and
-    /// touch-point values are already what Safari reports, but setting them
-    /// explicitly keeps the fingerprint coherent if WebKit changes.
-    const SOUNDCLOUD_SAFARI_SPOOF_SCRIPT: &str = r#"
-(() => {
-  try {
-    Object.defineProperty(Navigator.prototype, 'platform', {
-      get: () => 'MacIntel',
-      configurable: true
-    });
-  } catch (_) {}
-  try {
-    Object.defineProperty(Navigator.prototype, 'vendor', {
-      get: () => 'Apple Computer, Inc.',
-      configurable: true
-    });
-  } catch (_) {}
-  try {
-    Object.defineProperty(Navigator.prototype, 'maxTouchPoints', {
-      get: () => 0,
-      configurable: true
-    });
-  } catch (_) {}
-  try {
-    delete Navigator.prototype.oscpu;
-  } catch (_) {}
-})();
-"#;
-
-    /// The login state machine for one sign-in window, owned by the shared
-    /// GTK thread. The `wry::WebView` and GTK window are `!Send`, so they live
-    /// in a thread-local cell and only the thread that created them touches
-    /// them.
-    struct LoginSession {
-        service: Service,
-        started: Instant,
-        next_poll: Instant,
-        webview: WebView,
-        window: GtkWindow,
-        /// Set when the user closes the GTK window, mirroring the Windows
-        /// backend's `IsWindow` check. The delete handler keeps the closure
-        /// capture-free so it never borrows the session it reports on.
-        closed: bool,
-        /// Set once the harvested cookie has been observed, so the final
-        /// cookie-jar reads run exactly once even if a timer fires again.
-        finished: bool,
-        /// The SoundCloud mobile PKCE step, advancing on each poll tick.
-        mobile: MobileStep,
-        mobile_authorization: Option<MobileAuthorization>,
-        redirect_receiver: mpsc::Receiver<String>,
-        desktop_cookie: Option<String>,
-        result: Option<Result<BrowserCredentials, String>>,
-    }
-
-    thread_local! {
-        /// The active session on the GTK thread. There is at most one live
-        /// sign-in per process because `login` is serialized by a mutex, and
-        /// the outcome travels over `RESULT_SENDER` before the session is
-        /// dropped, so `Take` never finds an occupied slot mid-flight.
-        static SESSION: RefCell<Option<LoginSession>> = const { RefCell::new(None) };
-        /// Delivers the completed credentials of the active session to the
-        /// awaiting login task. Created by `login` before the window is built
-        /// and consumed exactly once by `finish_session`. Keeping the sender
-        /// here instead of polling a staged value means a busy GTK thread
-        /// cannot be mistaken for a stopped one, and an outcome cannot be
-        /// dropped between a poll and the next one.
-        static RESULT_SENDER: RefCell<Option<mpsc::Sender<Result<BrowserCredentials, String>>>> =
-            const { RefCell::new(None) };
-        /// The timer source of the active session, so the teardown closure
-        /// can detach it from the main loop. Only read while the session is
-        /// alive, which is the same lifetime as the source.
-        static TIMER: RefCell<Option<SourceId>> = const { RefCell::new(None) };
-    }
-
-    /// The SoundCloud mobile PKCE step of the login state machine. Deezer
-    /// sessions skip it entirely, so the enum only matters for SoundCloud.
-    enum MobileStep {
-        NotStarted,
-        Navigating { verifier: String, state: String },
-        Done,
-    }
-
-    /// Lets the cross-origin reCAPTCHA frame keep its cookies.
-    ///
-    /// WebKitGTK defaults to `NoThirdParty`, so cookies set by the
-    /// `google.com` reCAPTCHA frame are dropped. Deezer gates its login
-    /// handshake behind that challenge, and without the frame's cookies the
-    /// challenge can restart or stall. ITP is already off by default on
-    /// WebKitGTK, but disable it explicitly so a future default cannot
-    /// override the policy.
-    fn allow_login_challenge_cookies(webview: &WebView) {
-        use webkit2gtk::{
-            CookieAcceptPolicy, CookieManagerExt as _, WebViewExt as _, WebsiteDataManagerExt as _,
-        };
-
-        let Some(data_manager) = webview.webview().website_data_manager() else {
-            crate::diagnostics::event(
-                "WARN",
-                "sign-in webview has no WebKit data manager; cookie policy unchanged",
-            );
-            return;
-        };
-        data_manager.set_itp_enabled(false);
-        let Some(cookie_manager) = data_manager.cookie_manager() else {
-            crate::diagnostics::event(
-                "WARN",
-                "sign-in webview has no WebKit cookie manager; cookie policy unchanged",
-            );
-            return;
-        };
-        cookie_manager.set_accept_policy(CookieAcceptPolicy::Always);
-        crate::diagnostics::event(
-            "INFO",
-            "sign-in webview allows third-party cookies for the login challenge",
-        );
-    }
-
-    /// Runs one step of the login state machine on the GTK thread. Called by
-    /// a glib timeout source every POLL_INTERVAL, mirroring the Windows
-    /// backend's message-pump cadence: check the clock, check the window,
-    /// poll the cookie, then advance the flow.
-    fn tick_session() -> ControlFlow {
-        let outcome = SESSION.with(|session| {
-            let mut session = session.borrow_mut();
-            let Some(session) = session.as_mut() else {
-                // No live session means the timeout belongs to a finished
-                // login that has not been detached yet; stop ticking.
-                return ControlFlow::Break;
-            };
-            if session.result.is_some() {
-                return ControlFlow::Break;
-            }
-            if session.started.elapsed() >= LOGIN_TIMEOUT {
-                session.result = Some(Err(format!(
-                    "{} sign-in timed out.",
-                    session.service.display_name()
-                )));
-                crate::diagnostics::event(
-                    "WARN",
-                    format!(
-                        "sign-in webview timed out service={}",
-                        session.service.display_name()
-                    ),
-                );
-                return ControlFlow::Break;
-            }
-            if session.closed {
-                session.result = Some(Err(format!(
-                    "{} sign-in was cancelled.",
-                    session.service.display_name()
-                )));
-                crate::diagnostics::event(
-                    "INFO",
-                    format!(
-                        "sign-in webview cancelled service={}",
-                        session.service.display_name()
-                    ),
-                );
-                return ControlFlow::Break;
-            }
-            if Instant::now() < session.next_poll {
-                return ControlFlow::Continue;
-            }
-            session.next_poll = Instant::now() + POLL_INTERVAL;
-            if session.desktop_cookie.is_none() && poll_desktop_cookie(session).is_none() {
-                return ControlFlow::Continue;
-            }
-            if session.service == Service::SoundCloud {
-                match pump_mobile_authorization(session) {
-                    Some(()) => {}
-                    None => return ControlFlow::Continue,
-                }
-            }
-            harvest_cookie_jars(session);
-            ControlFlow::Break
-        });
-        if matches!(outcome, ControlFlow::Break) {
-            finish_session();
+    fn resolve_helper_binary() -> Result<PathBuf, String> {
+        let current_exe = std::env::current_exe()
+            .map_err(|error| format!("Could not locate the ralgruM executable: {error}"))?;
+        let helper = helper_path_for_executable(&current_exe)
+            .ok_or_else(|| "Could not determine the sign-in helper directory.".to_string())?;
+        if !helper.is_file() {
+            return Err(format!(
+                "Sign-in helper binary is missing at {}.",
+                helper.display()
+            ));
         }
-        outcome
-    }
-
-    /// Polls the service's main session cookie. Returns Some when the cookie
-    /// exists and None while the user is still signing in.
-    fn poll_desktop_cookie(session: &mut LoginSession) -> Option<()> {
-        let cookies = match session.webview.cookies_for_url(cookie_url(session.service)) {
-            Ok(cookies) => cookies,
-            Err(error) => {
-                crate::diagnostics::event(
-                    "WARN",
-                    format!(
-                        "sign-in cookie inspection failed service={}: {error}",
-                        session.service.display_name()
-                    ),
-                );
-                session.result = Some(Err(format!(
-                    "Could not inspect the sign-in session: {error}"
-                )));
-                return Some(());
-            }
-        };
-        let value = cookies
-            .into_iter()
-            .find(|cookie| cookie.name() == cookie_name(session.service))
-            .map(|cookie| cookie.value().trim().to_owned())
-            .filter(|value| !value.is_empty());
-        match value {
-            Some(value) => {
-                crate::diagnostics::event(
-                    "INFO",
-                    format!(
-                        "sign-in cookie observed service={}",
-                        session.service.display_name()
-                    ),
-                );
-                session.desktop_cookie = Some(value);
-                Some(())
-            }
-            None => None,
-        }
-    }
-
-    /// Advances the SoundCloud mobile PKCE step: navigates to the authorize
-    /// URL on the first poll after the desktop cookie appears, then watches
-    /// for the `sc://auth` redirect. Returns Some once the authorization code
-    /// is captured (or failed) and None while the step is still pending.
-    fn pump_mobile_authorization(session: &mut LoginSession) -> Option<()> {
-        match std::mem::replace(&mut session.mobile, MobileStep::Done) {
-            MobileStep::NotStarted => {
-                let (verifier, challenge) = pkce_pair();
-                let state = uuid::Uuid::new_v4().simple().to_string();
-                let url = match soundcloud_authorize_url(&challenge, &state) {
-                    Ok(url) => url,
-                    Err(error) => {
-                        session.result = Some(Err(error));
-                        return Some(());
-                    }
-                };
-                if let Err(error) = session.webview.load_url(&url) {
-                    session.result = Some(Err(format!(
-                        "Could not open SoundCloud mobile authorization: {error}"
-                    )));
-                    return Some(());
-                }
-                session.mobile = MobileStep::Navigating { verifier, state };
-                None
-            }
-            MobileStep::Navigating { verifier, state } => {
-                let Ok(redirect) = session.redirect_receiver.try_recv() else {
-                    session.mobile = MobileStep::Navigating { verifier, state };
-                    return None;
-                };
-                match soundcloud_authorization_code(&redirect, &state) {
-                    Ok(code) => {
-                        session.mobile_authorization = Some(MobileAuthorization { code, verifier });
-                        Some(())
-                    }
-                    Err(error) => {
-                        session.result = Some(Err(error));
-                        Some(())
-                    }
-                }
-            }
-            MobileStep::Done => Some(()),
-        }
-    }
-
-    /// Reads the final cookie jars, mirroring the Windows backend: every
-    /// deezer.com cookie except the separately harvested ARL for Deezer,
-    /// and the mobile API cookie jar for SoundCloud. Replaces the
-    /// `MobileStep` enum mid-flight so the session fields line up; called
-    /// only once per login.
-    fn harvest_cookie_jars(session: &mut LoginSession) {
-        session.finished = true;
-        let desktop = match session.desktop_cookie.take() {
-            Some(value) => value,
-            None => {
-                session.result = Some(Err(format!(
-                    "{} sign-in was cancelled.",
-                    session.service.display_name()
-                )));
-                return;
-            }
-        };
-        let deezer_cookies = if session.service == Service::Deezer {
-            // The ARL is captured separately in the loop above, so every
-            // other deezer.com cookie joins the persistent jar here.
-            let cookies = match session.webview.cookies_for_url(DEEZER_COOKIE_URL) {
-                Ok(cookies) => cookies,
-                Err(error) => {
-                    session.result = Some(Err(format!(
-                        "Could not preserve the Deezer sign-in session: {error}"
-                    )));
-                    return;
-                }
-            };
-            let value = cookies
-                .into_iter()
-                .filter_map(|cookie| {
-                    let name = cookie.name().trim();
-                    let value = cookie.value().trim();
-                    let keep =
-                        !name.is_empty() && !value.is_empty() && !name.eq_ignore_ascii_case("arl");
-                    keep.then(|| format!("{name}={value}"))
-                })
-                .collect::<Vec<_>>()
-                .join("; ");
-            (!value.is_empty()).then_some(value)
-        } else {
-            None
-        };
-        let soundcloud_cookies = if session.service == Service::SoundCloud {
-            let cookies = match session
-                .webview
-                .cookies_for_url(SOUNDCLOUD_MOBILE_COOKIE_URL)
-            {
-                Ok(cookies) => cookies,
-                Err(error) => {
-                    session.result = Some(Err(format!(
-                        "Could not preserve the SoundCloud sign-in session: {error}"
-                    )));
-                    return;
-                }
-            };
-            let value = cookies
-                .into_iter()
-                .filter_map(|cookie| {
-                    let name = cookie.name().trim();
-                    let value = cookie.value().trim();
-                    (!name.is_empty() && !value.is_empty()).then(|| format!("{name}={value}"))
-                })
-                .collect::<Vec<_>>()
-                .join("; ");
-            (!value.is_empty()).then_some(value)
-        } else {
-            None
-        };
-        let soundcloud_refresh_token = if session.service == Service::SoundCloud {
-            let cookies = match session.webview.cookies_for_url(SOUNDCLOUD_COOKIE_URL) {
-                Ok(cookies) => cookies,
-                Err(error) => {
-                    session.result = Some(Err(format!(
-                        "Could not preserve the SoundCloud refresh session: {error}"
-                    )));
-                    return;
-                }
-            };
-            soundcloud_refresh_token(cookies.iter().map(|cookie| (cookie.name(), cookie.value())))
-        } else {
-            None
-        };
-        session.result = Some(Ok(BrowserCredentials {
-            desktop,
-            mobile_authorization: session.mobile_authorization.take(),
-            soundcloud_cookies,
-            soundcloud_refresh_token,
-            deezer_cookies,
-        }));
-    }
-
-    /// Stops the timer, stages the result for pickup, and schedules window
-    /// destruction and profile cleanup. Runs on the GTK thread from the
-    /// timer callback (or a teardown closure) after the state machine has
-    /// produced an outcome.
-    fn finish_session() {
-        if let Some(timer) = TIMER.with(|timer| timer.borrow_mut().take()) {
-            // Removing the source from inside its own callback is legal in
-            // glib: the source is detached from the context and will not
-            // fire again even though this callback is still on its stack.
-            timer.remove();
-        }
-        let session = SESSION.with(|session| session.borrow_mut().take());
-        let Some(mut session) = session else {
-            return;
-        };
-        let service = session.service.display_name();
-        match session.result.as_ref() {
-            Some(Ok(_)) => crate::diagnostics::event(
-                "INFO",
-                format!("sign-in webview completed service={service}"),
-            ),
-            Some(Err(error)) => crate::diagnostics::event(
-                "WARN",
-                format!("sign-in webview failed service={service}: {error}"),
-            ),
-            None => crate::diagnostics::event(
-                "WARN",
-                format!("sign-in webview finished without a result service={service}"),
-            ),
-        }
-        RESULT_SENDER.with(|sender| {
-            let sender = sender.borrow_mut().take();
-            if let Some(sender) = sender {
-                let outcome = session.result.take().unwrap_or_else(|| {
-                    Err(format!(
-                        "{} sign-in finished without a result.",
-                        session.service.display_name()
-                    ))
-                });
-                let _ = sender.send(outcome);
-            }
-        });
-        // Tear down the view before its native parent window.
-        drop(session.webview);
-        session.window.close();
-        drop(session.window);
-    }
-
-    /// Builds the window, webview, and timer on the GTK thread. Every step
-    /// after the host starts runs there, keeping all GTK and WebKitGTK
-    /// objects on the thread that owns the default main context. The
-    /// `result_sender` is parked in `RESULT_SENDER` once the session is live;
-    /// `finish_session` uses it to deliver the single outcome.
-    fn run_login(
-        handle: gtk_host::GtkHostHandle,
-        service: Service,
-        result_sender: mpsc::Sender<Result<BrowserCredentials, String>>,
-    ) -> Result<(), String> {
-        let (ready_sender, ready_receiver) = mpsc::channel::<Result<(), String>>();
-        handle.submit(move || {
-            crate::diagnostics::event(
-                "INFO",
-                format!(
-                    "sign-in webview constructing service={} display={} wayland={} dmabuf_disabled={}",
-                    service.display_name(),
-                    std::env::var("XDG_SESSION_TYPE").unwrap_or_else(|_| "unknown".into()),
-                    std::env::var_os("WAYLAND_DISPLAY").is_some(),
-                    std::env::var("WEBKIT_DISABLE_DMABUF_RENDERER")
-                        .unwrap_or_else(|_| "unset".into()),
-                ),
-            );
-            crate::diagnostics::event(
-                "INFO",
-                "sign-in webview will use an ephemeral WebKit context",
-            );
-            let (redirect_sender, redirect_receiver) = mpsc::channel();
-            let (width, height, title) = match service {
-                Service::Deezer => (560, 720, "Sign in to Deezer"),
-                Service::SoundCloud => (1040, 760, "Sign in to SoundCloud"),
-            };
-            crate::diagnostics::event("INFO", "sign-in webview creating GTK window");
-            let window = GtkWindow::new(WindowType::Toplevel);
-            window.set_title(title);
-            window.set_default_size(width, height);
-            window.set_position(WindowPosition::Center);
-            window.set_resizable(true);
-            let container = gtk::Box::new(gtk::Orientation::Vertical, 0);
-            window.add(&container);
-            crate::diagnostics::event("INFO", "sign-in webview GTK window ready");
-            window.connect_delete_event(|_, _| {
-                // Record the cancellation without borrowing the session; the
-                // tick reads the flag on its next poll.
-                SESSION.with(|session| {
-                    if let Some(session) = session.borrow_mut().as_mut() {
-                        session.closed = true;
-                    }
-                });
-                Propagation::Proceed
-            });
-            // WebKitGTK's native user agent is Safari-like and matches the
-            // engine. Deezer's edge bot challenge checks that the UA agrees
-            // with navigator.vendor, navigator.platform, and the JavaScript
-            // APIs the engine actually exposes. Forcing a Chrome UA here
-            // produced a fingerprint no real Chrome has, so the challenge
-            // never completed. Windows keeps the Chrome UA because WebView2
-            // really is Chromium.
-            //
-            // SoundCloud is the exception: DataDome's slider rejects the
-            // native WebKitGTK UA. The AppImage neutralizes WebKit's
-            // soundcloud.com Chrome/300 quirk so this real Safari UA is used
-            // over HTTP and in JavaScript, and the script below makes the
-            // platform match it.
-            let builder = WebViewBuilder::new()
-                .with_incognito(true)
-                .with_focused(true)
-                .with_on_page_load_handler(|event, url| {
-                    let event = match event {
-                        PageLoadEvent::Started => "started",
-                        PageLoadEvent::Finished => "finished",
-                    };
-                    crate::diagnostics::event(
-                        "INFO",
-                        format!("sign-in webview page event={event} url={url}"),
-                    );
-                })
-                .with_initialization_script_for_main_only(COOKIE_CONSENT_REJECTION_SCRIPT, false)
-                .with_navigation_handler(move |raw_url| {
-                    if is_soundcloud_redirect(&raw_url) {
-                        let _ = redirect_sender.send(raw_url);
-                        return false;
-                    }
-                    navigation_allowed(&raw_url)
-                });
-            let builder = if matches!(service, Service::SoundCloud) {
-                crate::diagnostics::event(
-                    "INFO",
-                    "sign-in webview using the macOS Safari user agent for SoundCloud",
-                );
-                builder
-                    .with_user_agent(SOUNDCLOUD_USER_AGENT)
-                    .with_initialization_script_for_main_only(
-                        SOUNDCLOUD_SAFARI_SPOOF_SCRIPT,
-                        true,
-                    )
-            } else {
-                crate::diagnostics::event(
-                    "INFO",
-                    "sign-in webview using the WebKitGTK native user agent",
-                );
-                builder
-                    .with_initialization_script_for_main_only(DEEZER_CHALLENGE_COOKIE_SCRIPT, false)
-            };
-            crate::diagnostics::event("INFO", "sign-in webview builder ready");
-            crate::diagnostics::event(
-                "INFO",
-                format!(
-                    "sign-in webview creating WebKitGTK view service={}",
-                    service.display_name()
-                ),
-            );
-            let webview = match builder.build_gtk(&container) {
-                Ok(webview) => webview,
-                Err(error) => {
-                    crate::diagnostics::event(
-                        "ERROR",
-                        format!(
-                            "sign-in webview WebKitGTK initialization failed service={}: {error}",
-                            service.display_name()
-                        ),
-                    );
-                    let _ =
-                        ready_sender.send(Err(format!("Could not initialize WebKitGTK: {error}")));
-                    return;
-                }
-            };
-            let _ = webview.focus();
-            allow_login_challenge_cookies(&webview);
-            if let Err(error) = webview.load_url(login_url(service)) {
-                crate::diagnostics::event(
-                    "ERROR",
-                    format!(
-                        "sign-in webview initial navigation failed service={}: {error}",
-                        service.display_name()
-                    ),
-                );
-                let _ =
-                    ready_sender.send(Err(format!("Could not open the sign-in page: {error}")));
-                return;
-            }
-            let _ = webview.evaluate_script_with_callback("navigator.userAgent", |user_agent| {
-                crate::diagnostics::event(
-                    "INFO",
-                    format!("sign-in webview user agent={user_agent}"),
-                );
-            });
-            window.show_all();
-            window.present();
-            crate::diagnostics::event(
-                "INFO",
-                format!(
-                    "sign-in webview presented service={}",
-                    service.display_name()
-                ),
-            );
-            let session = LoginSession {
-                service,
-                started: Instant::now(),
-                next_poll: Instant::now(),
-                webview,
-                window,
-                closed: false,
-                finished: false,
-                mobile: if service == Service::SoundCloud {
-                    MobileStep::NotStarted
-                } else {
-                    MobileStep::Done
-                },
-                mobile_authorization: None,
-                redirect_receiver,
-                desktop_cookie: None,
-                result: None,
-            };
-            SESSION.with(|cell| {
-                *cell.borrow_mut() = Some(session);
-            });
-            // A glib timeout drives the poll cadence; it must not capture the
-            // session (only the thread-local does) because the source would
-            // then own a second path to the data the tick borrows.
-            let timer = glib::timeout_add_local(POLL_INTERVAL, tick_session);
-            TIMER.with(|cell| {
-                *cell.borrow_mut() = Some(timer);
-            });
-            RESULT_SENDER.with(|cell| {
-                *cell.borrow_mut() = Some(result_sender);
-            });
-            let _ = ready_sender.send(Ok(()));
-        });
-        ready_receiver
-            .recv()
-            .map_err(|_| "The GTK host thread stopped unexpectedly.".to_string())?
+        Ok(helper)
     }
 
     pub(crate) async fn login(service: Service) -> Result<BrowserCredentials, String> {
+        let auth_service = AuthService::from(service);
         crate::diagnostics::event(
             "INFO",
             format!(
                 "sign-in requested service={} display={} wayland={}",
-                service.display_name(),
+                auth_service.display_name(),
                 std::env::var("XDG_SESSION_TYPE").unwrap_or_else(|_| "unknown".into()),
                 std::env::var_os("WAYLAND_DISPLAY").is_some(),
             ),
         );
-        let host = gtk_host::spawn()?;
-        let (result_sender, result_receiver) = mpsc::channel();
-        run_login(host, service, result_sender)?;
-        // Wait off the async runtime for the GTK thread to send the single
-        // outcome. A closed channel means the host died before the state
-        // machine produced a result; timeouts are impossible here because the
-        // user may take the full login window to finish.
-        tokio::task::spawn_blocking(move || result_receiver.recv())
-            .await
-            .map_err(|error| format!("The sign-in window thread stopped unexpectedly: {error}"))?
-            .map_err(|_| "The GTK host thread stopped unexpectedly.".to_string())?
+        let helper = resolve_helper_binary()?;
+        let mut command = Command::new(&helper);
+        command
+            .arg(auth_service.as_arg())
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        // Inside an AppImage, WebKitGTK resolves its helper subprocesses
+        // relative to the AppDir working directory.
+        if let Some(appdir) = std::env::var_os("APPDIR").filter(|value| !value.is_empty()) {
+            command.current_dir(appdir);
+        }
+
+        let mut child = command
+            .spawn()
+            .map_err(|error| format!("Could not launch the sign-in helper: {error}"))?;
+        // Keep the stdin write end alive for the duration of `login` so
+        // cancelling the future or exiting `ralgruM` closes the pipe and tells
+        // the helper to shut down cleanly.
+        let stdin_guard = child.stdin.take();
+        let mut stdout = child
+            .stdout
+            .take()
+            .ok_or_else(|| "Sign-in helper did not expose stdout.".to_string())?;
+        let stderr = child
+            .stderr
+            .take()
+            .ok_or_else(|| "Sign-in helper did not expose stderr.".to_string())?;
+
+        let result = tokio::task::spawn_blocking(move || {
+            let stderr_thread = std::thread::Builder::new()
+                .name("ralgrum-auth-stderr".into())
+                .spawn(move || {
+                    let mut last_non_diag = None;
+                    for line in BufReader::new(stderr).lines().map_while(Result::ok) {
+                        if let Some((level, message)) = parse_diagnostic_line(&line) {
+                            crate::diagnostics::event(level, message);
+                        } else if !line.trim().is_empty() {
+                            last_non_diag = Some(line);
+                        }
+                    }
+                    last_non_diag
+                })
+                .ok();
+
+            let mut stdout_text = String::new();
+            let _ = stdout.read_to_string(&mut stdout_text);
+            let status = child.wait();
+            let last_stderr = stderr_thread
+                .and_then(|handle| handle.join().ok())
+                .flatten();
+
+            if let Some(outcome) = parse_helper_response(&stdout_text) {
+                return outcome;
+            }
+            if let Some(stderr_line) = last_stderr {
+                crate::diagnostics::event(
+                    "ERROR",
+                    format!("sign-in helper exited unexpectedly: {stderr_line}"),
+                );
+            }
+            match status {
+                Ok(status) => Err(format!(
+                    "{} sign-in helper stopped unexpectedly ({status}).",
+                    auth_service.display_name()
+                )),
+                Err(error) => Err(format!(
+                    "{} sign-in helper failed: {error}",
+                    auth_service.display_name()
+                )),
+            }
+        })
+        .await
+        .map_err(|error| format!("The sign-in helper task stopped unexpectedly: {error}"))?;
+
+        drop(stdin_guard);
+        result
     }
 }
 
@@ -1528,5 +911,70 @@ mod tests {
         let profile = open_auth_profile_in(root.path(), &missing_legacy, now).unwrap();
 
         assert!(profile.path().starts_with(root.path()));
+    }
+
+    #[test]
+    fn helper_ipc_round_trips_credentials_errors_and_diagnostics() {
+        use super::helper_path_for_executable;
+        use super::webview_shared::{
+            AuthService, BrowserCredentials, HELPER_BINARY_NAME, MobileAuthorization,
+            format_diagnostic_line, format_helper_response, parse_diagnostic_line,
+            parse_helper_response,
+        };
+
+        assert_eq!(
+            AuthService::from_arg(AuthService::Deezer.as_arg()),
+            Some(AuthService::Deezer)
+        );
+        assert_eq!(
+            AuthService::from_arg(AuthService::SoundCloud.as_arg()),
+            Some(AuthService::SoundCloud)
+        );
+        assert_eq!(AuthService::from_arg("unknown"), None);
+
+        let credentials = BrowserCredentials {
+            desktop: "token-123".into(),
+            mobile_authorization: Some(MobileAuthorization {
+                code: "code-456".into(),
+                verifier: "verifier-789".into(),
+            }),
+            soundcloud_cookies: Some("a=1".into()),
+            soundcloud_refresh_token: Some("refresh".into()),
+            deezer_cookies: Some("sid=xyz".into()),
+        };
+        let noisy_stdout = format!(
+            "gtk warning noise\n{}\n",
+            format_helper_response(&Ok(credentials))
+        );
+        let parsed = parse_helper_response(&noisy_stdout).unwrap().unwrap();
+        assert_eq!(parsed.desktop, "token-123");
+        assert_eq!(
+            parsed
+                .mobile_authorization
+                .as_ref()
+                .map(|m| m.code.as_str()),
+            Some("code-456")
+        );
+        assert_eq!(parsed.deezer_cookies.as_deref(), Some("sid=xyz"));
+
+        let err_stdout = format_helper_response(&Err("Deezer sign-in was cancelled.".into()));
+        assert_eq!(
+            parse_helper_response(&err_stdout),
+            Some(Err("Deezer sign-in was cancelled.".into()))
+        );
+        assert_eq!(parse_helper_response("no marker here"), None);
+
+        let diag = format_diagnostic_line("WARN", "line one\nline two");
+        assert_eq!(
+            parse_diagnostic_line(&diag),
+            Some(("WARN", "line one line two"))
+        );
+        assert_eq!(parse_diagnostic_line("plain stderr warning"), None);
+
+        let sibling = helper_path_for_executable(Path::new("/tmp/app/usr/bin/ralgruM")).unwrap();
+        assert_eq!(
+            sibling,
+            Path::new("/tmp/app/usr/bin").join(HELPER_BINARY_NAME)
+        );
     }
 }
