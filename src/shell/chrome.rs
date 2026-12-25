@@ -16,6 +16,10 @@ struct TitlebarDragState {
     should_move: bool,
 }
 
+const fn supports_window_management(gamescope: bool) -> bool {
+    !gamescope
+}
+
 pub(super) fn render_titlebar(
     _app: &RalgrumApp,
     window: &mut Window,
@@ -27,7 +31,8 @@ pub(super) fn render_titlebar(
         (LocalIcon::WindowMaximize, "Maximize")
     };
     let drag_state = window.use_state(cx, |_, _| TitlebarDragState::default());
-    let linux = cfg!(target_os = "linux");
+    let window_management = supports_window_management(crate::platform::is_gamescope_session());
+    let linux_desktop = cfg!(target_os = "linux") && window_management;
     div()
         .h(px(32.))
         .w_full()
@@ -37,7 +42,7 @@ pub(super) fn render_titlebar(
         .bg(rgb(CHROME))
         .border_b_1()
         .border_color(rgb(BORDER))
-        .when(linux, |this| {
+        .when(linux_desktop, |this| {
             this.on_mouse_down_out(window.listener_for(&drag_state, |state, _, _, _| {
                 state.should_move = false;
             }))
@@ -72,8 +77,10 @@ pub(super) fn render_titlebar(
                 .items_center()
                 .px(px(11.))
                 .gap(px(7.))
-                .window_control_area(WindowControlArea::Drag)
-                .when(linux, |this| {
+                .when(window_management, |this| {
+                    this.window_control_area(WindowControlArea::Drag)
+                })
+                .when(linux_desktop, |this| {
                     this.on_double_click(|_, window, _| window.zoom_window())
                         .on_mouse_down(MouseButton::Right, |event, window, _| {
                             window.show_window_menu(event.position)
@@ -122,18 +129,20 @@ pub(super) fn render_titlebar(
             div()
                 .h_full()
                 .flex()
-                .child(title_control(
-                    LocalIcon::Minus,
-                    "Minimize",
-                    WindowControlArea::Min,
-                    cx,
-                ))
-                .child(title_control(
-                    maximize_icon,
-                    maximize_label,
-                    WindowControlArea::Max,
-                    cx,
-                ))
+                .when(window_management, |this| {
+                    this.child(title_control(
+                        LocalIcon::Minus,
+                        "Minimize",
+                        WindowControlArea::Min,
+                        cx,
+                    ))
+                    .child(title_control(
+                        maximize_icon,
+                        maximize_label,
+                        WindowControlArea::Max,
+                        cx,
+                    ))
+                })
                 .child(title_control(
                     LocalIcon::X,
                     "Close",
@@ -216,4 +225,15 @@ fn title_control(
                         ),
                 ),
         )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::supports_window_management;
+
+    #[test]
+    fn hides_window_management_controls_in_gamescope() {
+        assert!(!supports_window_management(true));
+        assert!(supports_window_management(false));
+    }
 }

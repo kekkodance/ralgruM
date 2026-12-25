@@ -1413,9 +1413,12 @@ impl Render for LyricsPanel {
                                     .items_center()
                                     .gap(px(8.))
                                     .min_w_0()
-                                    .when(detached, |this| {
-                                        this.window_control_area(gpui::WindowControlArea::Drag)
-                                    })
+                                    .when(
+                                        detached && !crate::platform::is_gamescope_session(),
+                                        |this| {
+                                            this.window_control_area(gpui::WindowControlArea::Drag)
+                                        },
+                                    )
                                     .child(
                                         local_icon(LocalIcon::QuoteRight, FOREGROUND).size(px(14.)),
                                     )

@@ -124,7 +124,8 @@ impl Render for SidebarPopoutRoot {
                 },
             );
         let drag_state = window.use_state(cx, |_, _| PopoutDragState::default());
-        let linux = cfg!(target_os = "linux");
+        let window_management = !crate::platform::is_gamescope_session();
+        let linux_desktop = cfg!(target_os = "linux") && window_management;
         div()
             .size_full()
             .flex()
@@ -143,8 +144,10 @@ impl Render for SidebarPopoutRoot {
                     .id("sidebar-popout-drag-strip")
                     .flex_none()
                     .h(px(24.))
-                    .window_control_area(gpui::WindowControlArea::Drag)
-                    .when(linux, |this| {
+                    .when(window_management, |this| {
+                        this.window_control_area(gpui::WindowControlArea::Drag)
+                    })
+                    .when(linux_desktop, |this| {
                         this.on_mouse_down_out(
                             window.listener_for(&drag_state, |state, _, _, _| {
                                 state.should_move = false

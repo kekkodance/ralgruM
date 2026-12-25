@@ -695,9 +695,13 @@ impl Render for QueuePanel {
                                     .items_center()
                                     .gap(px(8.))
                                     .min_w_0()
-                                    .when(self.detached(cx), |this| {
-                                        this.window_control_area(gpui::WindowControlArea::Drag)
-                                    })
+                                    .when(
+                                        self.detached(cx)
+                                            && !crate::platform::is_gamescope_session(),
+                                        |this| {
+                                            this.window_control_area(gpui::WindowControlArea::Drag)
+                                        },
+                                    )
                                     .child(local_icon(LocalIcon::ListUl, FOREGROUND).size(px(14.)))
                                     .child(
                                         div()

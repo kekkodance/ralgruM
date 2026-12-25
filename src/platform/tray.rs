@@ -15,31 +15,6 @@ pub(crate) const fn should_hide_on_close(close_to_tray: bool, tray_available: bo
     close_to_tray && tray_available
 }
 
-/// Returns true when the current Linux session is a standalone gamescope
-/// session (such as SteamOS VR "launch an app" or Game Mode) rather than a
-/// desktop environment. Nested Plasma sessions on SteamOS inherit
-/// `XDG_SESSION_DESKTOP=gamescope` and `DESKTOP_SESSION=gamescope-wayland`
-/// while setting `XDG_CURRENT_DESKTOP=KDE` and `KDE_FULL_SESSION=true`, so
-/// only `XDG_CURRENT_DESKTOP` and `KDE_FULL_SESSION` are consulted.
-#[cfg(any(target_os = "linux", test))]
-fn is_gamescope_only_session(
-    xdg_current_desktop: Option<&str>,
-    kde_full_session: Option<&str>,
-) -> bool {
-    if kde_full_session.is_some_and(|value| !value.trim().is_empty()) {
-        return false;
-    }
-    let Some(current) = xdg_current_desktop else {
-        return false;
-    };
-    let mut parts = current
-        .split([':', ';'])
-        .map(str::trim)
-        .filter(|part| !part.is_empty())
-        .peekable();
-    parts.peek().is_some() && parts.all(|part| part.eq_ignore_ascii_case("gamescope"))
-}
-
 #[cfg(windows)]
 mod windows_impl {
     use std::ffi::c_void;
@@ -1595,10 +1570,7 @@ mod linux_impl {
     const STATUS_NOTIFIER_WATCHER_INTERFACE: &str = "org.kde.StatusNotifierWatcher";
 
     fn is_gamescope_env() -> bool {
-        super::is_gamescope_only_session(
-            std::env::var("XDG_CURRENT_DESKTOP").ok().as_deref(),
-            std::env::var("KDE_FULL_SESSION").ok().as_deref(),
-        )
+        crate::platform::is_gamescope_session()
     }
 
     /// Queries the StatusNotifierWatcher on the session bus to verify that a
@@ -1989,25 +1961,12 @@ pub(crate) fn restore_main_window(_: &mut App) {}
 
 #[cfg(test)]
 mod tests {
-    use super::{is_gamescope_only_session, should_hide_on_close};
+    use super::should_hide_on_close;
 
     #[test]
     fn close_to_tray_requires_both_preference_and_tray() {
         assert!(should_hide_on_close(true, true));
         assert!(!should_hide_on_close(false, true));
         assert!(!should_hide_on_close(true, false));
-    }
-
-    #[test]
-    fn detects_gamescope_only_sessions_without_rejecting_nested_plasma() {
-        assert!(is_gamescope_only_session(Some("gamescope"), None));
-        assert!(is_gamescope_only_session(Some("GAMESCOPE"), Some("")));
-        assert!(is_gamescope_only_session(Some("gamescope:gamescope"), None));
-        assert!(!is_gamescope_only_session(Some("KDE"), Some("true")));
-        assert!(!is_gamescope_only_session(Some("KDE"), None));
-        assert!(!is_gamescope_only_session(Some("gamescope"), Some("true")));
-        assert!(!is_gamescope_only_session(Some("ubuntu:GNOME"), None));
-        assert!(!is_gamescope_only_session(None, None));
-        assert!(!is_gamescope_only_session(Some(""), None));
     }
 }
