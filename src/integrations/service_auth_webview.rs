@@ -3,9 +3,9 @@ use crate::service_auth::Service;
 #[path = "service_auth_webview_shared.rs"]
 mod webview_shared;
 
-pub(crate) use webview_shared::{
-    BrowserCredentials, MobileAuthorization, SOUNDCLOUD_MOBILE_CLIENT_ID,
-};
+#[cfg(windows)]
+pub(crate) use webview_shared::MobileAuthorization;
+pub(crate) use webview_shared::{BrowserCredentials, SOUNDCLOUD_MOBILE_CLIENT_ID};
 
 impl From<Service> for webview_shared::AuthService {
     fn from(service: Service) -> Self {
@@ -25,10 +25,11 @@ impl From<Service> for webview_shared::AuthService {
 mod shared {
     #[cfg(windows)]
     use std::path::PathBuf;
-    #[cfg(windows)]
-    use std::time::Duration;
     #[cfg(any(windows, test))]
-    use std::{path::Path, time::SystemTime};
+    use std::{
+        path::Path,
+        time::{Duration, SystemTime},
+    };
 
     #[cfg(windows)]
     use crate::service_auth::Service;
