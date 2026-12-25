@@ -322,6 +322,39 @@ fn kwallet_needs_setup(setup_script: &std::path::Path, data_dir: &std::path::Pat
     setup_script.is_file() && !data_dir.join("kwalletd").join("kdewallet.kwl").is_file()
 }
 
+/// On SteamOS nested desktop (`steamos-nested-desktop`), Plasma runs under
+/// `dbus-run-session` with `XDG_RUNTIME_DIR=/run/user/<uid>/nested_plasma`
+/// and a private `/tmp/dbus-*` session bus while the host user's systemd bus
+/// remains at `/run/user/<uid>/bus`. Using that parent bus for Secret Service
+/// lets VR mode and nested Desktop mode share one `ksecretd` instance instead
+/// of diverging in-memory wallet caches across two separate D-Bus sessions.
+#[cfg(any(target_os = "linux", test))]
+fn parent_runtime_bus_address(
+    xdg_runtime_dir: Option<&std::path::Path>,
+    session_bus: Option<&str>,
+) -> Option<String> {
+    let runtime_dir = xdg_runtime_dir?;
+    let parent_bus = runtime_dir.parent()?.join("bus");
+    #[cfg(unix)]
+    let is_bus_socket = {
+        use std::os::unix::fs::FileTypeExt as _;
+        std::fs::metadata(&parent_bus)
+            .map(|meta| meta.file_type().is_socket())
+            .unwrap_or(false)
+    };
+    #[cfg(not(unix))]
+    let is_bus_socket = parent_bus.exists();
+    if !is_bus_socket {
+        return None;
+    }
+    let parent_bus_str = parent_bus.to_str()?;
+    let address = format!("unix:path={parent_bus_str}");
+    if session_bus.is_some_and(|current| current.trim() == address) {
+        return None;
+    }
+    Some(address)
+}
+
 #[cfg(windows)]
 fn protect_platform(plaintext: &[u8]) -> Result<Vec<u8>, ProtectionError> {
     use windows::Win32::Security::Cryptography::{
@@ -499,12 +532,60 @@ fn prepare_steamos_kwallet_if_needed() {
 }
 
 #[cfg(all(target_os = "linux", not(test)))]
-fn ensure_secret_service() {
-    let result: Result<(), String> = zbus::block_on(async {
-        let connection = zbus::Connection::session()
-            .await
-            .map_err(|error| format!("session bus unavailable: {error}"))?;
-        let secrets_owned: bool = connection
+async fn ensure_secret_service_on(connection: &zbus::Connection) -> Result<(), String> {
+    let secrets_owned: bool = connection
+        .call_method(
+            Some("org.freedesktop.DBus"),
+            "/org/freedesktop/DBus",
+            Some("org.freedesktop.DBus"),
+            "NameHasOwner",
+            &("org.freedesktop.secrets",),
+        )
+        .await
+        .map_err(|error| format!("NameHasOwner failed: {error}"))?
+        .body()
+        .deserialize()
+        .map_err(|error| format!("NameHasOwner reply invalid: {error}"))?;
+    if secrets_owned {
+        return Ok(());
+    }
+    let activatable: Vec<String> = connection
+        .call_method(
+            Some("org.freedesktop.DBus"),
+            "/org/freedesktop/DBus",
+            Some("org.freedesktop.DBus"),
+            "ListActivatableNames",
+            &(),
+        )
+        .await
+        .map_err(|error| format!("ListActivatableNames failed: {error}"))?
+        .body()
+        .deserialize()
+        .map_err(|error| format!("ListActivatableNames reply invalid: {error}"))?;
+    if secret_service_action(secrets_owned, &activatable) != SecretServiceAction::ActivateKdeCompat
+    {
+        return Ok(());
+    }
+
+    prepare_steamos_kwallet_if_needed();
+    let _: u32 = connection
+        .call_method(
+            Some("org.freedesktop.DBus"),
+            "/org/freedesktop/DBus",
+            Some("org.freedesktop.DBus"),
+            "StartServiceByName",
+            &("org.kde.secretservicecompat", 0_u32),
+        )
+        .await
+        .map_err(|error| {
+            format!("StartServiceByName(org.kde.secretservicecompat) failed: {error}")
+        })?
+        .body()
+        .deserialize()
+        .map_err(|error| format!("StartServiceByName reply invalid: {error}"))?;
+
+    for _ in 0..80 {
+        let owned: bool = connection
             .call_method(
                 Some("org.freedesktop.DBus"),
                 "/org/freedesktop/DBus",
@@ -513,74 +594,30 @@ fn ensure_secret_service() {
                 &("org.freedesktop.secrets",),
             )
             .await
-            .map_err(|error| format!("NameHasOwner failed: {error}"))?
+            .map_err(|error| format!("NameHasOwner poll failed: {error}"))?
             .body()
             .deserialize()
-            .map_err(|error| format!("NameHasOwner reply invalid: {error}"))?;
-        if secrets_owned {
+            .map_err(|error| format!("NameHasOwner poll reply invalid: {error}"))?;
+        if owned {
+            crate::diagnostics::event(
+                "INFO",
+                "activated org.kde.secretservicecompat for Secret Service",
+            );
             return Ok(());
         }
-        let activatable: Vec<String> = connection
-            .call_method(
-                Some("org.freedesktop.DBus"),
-                "/org/freedesktop/DBus",
-                Some("org.freedesktop.DBus"),
-                "ListActivatableNames",
-                &(),
-            )
+        std::thread::sleep(std::time::Duration::from_millis(25));
+    }
+
+    Err("timed out waiting for org.freedesktop.secrets after activating ksecretd".to_owned())
+}
+
+#[cfg(all(target_os = "linux", not(test)))]
+fn ensure_secret_service() {
+    let result: Result<(), String> = zbus::block_on(async {
+        let connection = zbus::Connection::session()
             .await
-            .map_err(|error| format!("ListActivatableNames failed: {error}"))?
-            .body()
-            .deserialize()
-            .map_err(|error| format!("ListActivatableNames reply invalid: {error}"))?;
-        if secret_service_action(secrets_owned, &activatable)
-            != SecretServiceAction::ActivateKdeCompat
-        {
-            return Ok(());
-        }
-
-        prepare_steamos_kwallet_if_needed();
-        let _: u32 = connection
-            .call_method(
-                Some("org.freedesktop.DBus"),
-                "/org/freedesktop/DBus",
-                Some("org.freedesktop.DBus"),
-                "StartServiceByName",
-                &("org.kde.secretservicecompat", 0_u32),
-            )
-            .await
-            .map_err(|error| {
-                format!("StartServiceByName(org.kde.secretservicecompat) failed: {error}")
-            })?
-            .body()
-            .deserialize()
-            .map_err(|error| format!("StartServiceByName reply invalid: {error}"))?;
-
-        for _ in 0..80 {
-            let owned: bool = connection
-                .call_method(
-                    Some("org.freedesktop.DBus"),
-                    "/org/freedesktop/DBus",
-                    Some("org.freedesktop.DBus"),
-                    "NameHasOwner",
-                    &("org.freedesktop.secrets",),
-                )
-                .await
-                .map_err(|error| format!("NameHasOwner poll failed: {error}"))?
-                .body()
-                .deserialize()
-                .map_err(|error| format!("NameHasOwner poll reply invalid: {error}"))?;
-            if owned {
-                crate::diagnostics::event(
-                    "INFO",
-                    "activated org.kde.secretservicecompat for Secret Service",
-                );
-                return Ok(());
-            }
-            std::thread::sleep(std::time::Duration::from_millis(25));
-        }
-
-        Err("timed out waiting for org.freedesktop.secrets after activating ksecretd".to_owned())
+            .map_err(|error| format!("session bus unavailable: {error}"))?;
+        ensure_secret_service_on(&connection).await
     });
 
     if let Err(error) = result {
@@ -592,9 +629,258 @@ fn ensure_secret_service() {
 }
 
 #[cfg(all(target_os = "linux", not(test)))]
+fn host_secret_bus_address() -> Option<String> {
+    let runtime_dir = std::env::var_os("XDG_RUNTIME_DIR").map(std::path::PathBuf::from);
+    let session_bus = std::env::var("DBUS_SESSION_BUS_ADDRESS").ok();
+    parent_runtime_bus_address(runtime_dir.as_deref(), session_bus.as_deref())
+}
+
+#[cfg(all(target_os = "linux", not(test)))]
+async fn complete_secret_prompt(
+    connection: &zbus::Connection,
+    prompt_path: &zbus::OwnedObjectPath,
+) -> Result<(), String> {
+    use futures::StreamExt as _;
+
+    let proxy = zbus::proxy::Builder::<zbus::Proxy<'_>>::new(connection)
+        .destination("org.freedesktop.secrets")
+        .path(prompt_path.as_str())
+        .interface("org.freedesktop.Secret.Prompt")
+        .cache_properties(zbus::proxy::CacheProperties::No)
+        .build()
+        .await
+        .map_err(|error| format!("Secret Service Prompt proxy failed: {error}"))?;
+    let mut completed = proxy
+        .receive_signal("Completed")
+        .await
+        .map_err(|error| format!("Secret Service Prompt subscription failed: {error}"))?;
+    proxy
+        .call_method("Prompt", &("",))
+        .await
+        .map_err(|error| format!("Secret Service Prompt call failed: {error}"))?;
+    let message = completed
+        .next()
+        .await
+        .ok_or_else(|| "Secret Service Prompt stream closed before completion".to_owned())?;
+    let (dismissed, _): (bool, zbus::OwnedVariant) = message
+        .body()
+        .deserialize()
+        .map_err(|error| format!("Secret Service Prompt Completed payload invalid: {error}"))?;
+    if dismissed {
+        return Err("Secret Service Prompt was dismissed".to_owned());
+    }
+    Ok(())
+}
+
+#[cfg(all(target_os = "linux", not(test)))]
+async fn unlock_secret_object(
+    connection: &zbus::Connection,
+    object_path: &zbus::OwnedObjectPath,
+) -> Result<(), String> {
+    let (_, prompt_path): (Vec<zbus::OwnedObjectPath>, zbus::OwnedObjectPath) = connection
+        .call_method(
+            Some("org.freedesktop.secrets"),
+            "/org/freedesktop/secrets",
+            Some("org.freedesktop.Secret.Service"),
+            "Unlock",
+            &(vec![object_path.clone()],),
+        )
+        .await
+        .map_err(|error| format!("Secret Service Unlock failed: {error}"))?
+        .body()
+        .deserialize()
+        .map_err(|error| format!("Secret Service Unlock reply invalid: {error}"))?;
+    if prompt_path.as_str() != "/" {
+        complete_secret_prompt(connection, &prompt_path).await?;
+    }
+    Ok(())
+}
+
+#[cfg(all(target_os = "linux", not(test)))]
+fn secret_service_get_on_bus(address: &str, user: &str) -> Result<Option<String>, String> {
+    zbus::block_on(async {
+        let connection = zbus::connection::Builder::address(address)
+            .build()
+            .await
+            .map_err(|error| format!("host session bus connection failed: {error}"))?;
+        ensure_secret_service_on(&connection).await?;
+        let (_, session_path): (zbus::OwnedVariant, zbus::OwnedObjectPath) = connection
+            .call_method(
+                Some("org.freedesktop.secrets"),
+                "/org/freedesktop/secrets",
+                Some("org.freedesktop.Secret.Service"),
+                "OpenSession",
+                &("plain", zbus::Variant::from("")),
+            )
+            .await
+            .map_err(|error| format!("Secret Service OpenSession failed: {error}"))?
+            .body()
+            .deserialize()
+            .map_err(|error| format!("Secret Service OpenSession reply invalid: {error}"))?;
+        let attributes = std::collections::HashMap::from([
+            ("service", LINUX_KEYRING_SERVICE),
+            ("username", user),
+            ("target", "default"),
+        ]);
+        let (unlocked, locked): (Vec<zbus::OwnedObjectPath>, Vec<zbus::OwnedObjectPath>) =
+            connection
+                .call_method(
+                    Some("org.freedesktop.secrets"),
+                    "/org/freedesktop/secrets",
+                    Some("org.freedesktop.Secret.Service"),
+                    "SearchItems",
+                    &(attributes,),
+                )
+                .await
+                .map_err(|error| format!("Secret Service SearchItems failed: {error}"))?
+                .body()
+                .deserialize()
+                .map_err(|error| format!("Secret Service SearchItems reply invalid: {error}"))?;
+        let (item_path, needs_unlock) = if let Some(path) = unlocked.into_iter().next() {
+            (path, false)
+        } else if let Some(path) = locked.into_iter().next() {
+            (path, true)
+        } else {
+            return Ok(None);
+        };
+        if needs_unlock {
+            unlock_secret_object(&connection, &item_path).await?;
+        }
+        let (_, _, mut secret_bytes, _): (zbus::OwnedObjectPath, Vec<u8>, Vec<u8>, String) =
+            connection
+                .call_method(
+                    Some("org.freedesktop.secrets"),
+                    item_path.as_str(),
+                    Some("org.freedesktop.Secret.Item"),
+                    "GetSecret",
+                    &(&session_path,),
+                )
+                .await
+                .map_err(|error| format!("Secret Service GetSecret failed: {error}"))?
+                .body()
+                .deserialize()
+                .map_err(|error| format!("Secret Service GetSecret reply invalid: {error}"))?;
+        let decoded = String::from_utf8(secret_bytes.clone());
+        wipe(&mut secret_bytes);
+        decoded
+            .map(Some)
+            .map_err(|error| format!("Secret Service secret is not UTF-8: {error}"))
+    })
+}
+
+#[cfg(all(target_os = "linux", not(test)))]
+fn secret_service_set_on_bus(address: &str, user: &str, value: &str) -> Result<(), String> {
+    zbus::block_on(async {
+        let connection = zbus::connection::Builder::address(address)
+            .build()
+            .await
+            .map_err(|error| format!("host session bus connection failed: {error}"))?;
+        ensure_secret_service_on(&connection).await?;
+        let (_, session_path): (zbus::OwnedVariant, zbus::OwnedObjectPath) = connection
+            .call_method(
+                Some("org.freedesktop.secrets"),
+                "/org/freedesktop/secrets",
+                Some("org.freedesktop.Secret.Service"),
+                "OpenSession",
+                &("plain", zbus::Variant::from("")),
+            )
+            .await
+            .map_err(|error| format!("Secret Service OpenSession failed: {error}"))?
+            .body()
+            .deserialize()
+            .map_err(|error| format!("Secret Service OpenSession reply invalid: {error}"))?;
+        let collection_path =
+            zbus::OwnedObjectPath::try_from("/org/freedesktop/secrets/aliases/default")
+                .map_err(|error| format!("invalid default collection path: {error}"))?;
+        let collection_proxy = zbus::proxy::Builder::<zbus::Proxy<'_>>::new(&connection)
+            .destination("org.freedesktop.secrets")
+            .path(collection_path.as_str())
+            .interface("org.freedesktop.Secret.Collection")
+            .cache_properties(zbus::proxy::CacheProperties::No)
+            .build()
+            .await
+            .map_err(|error| format!("Secret Service Collection proxy failed: {error}"))?;
+        if collection_proxy
+            .get_property::<bool>("Locked")
+            .await
+            .unwrap_or(true)
+        {
+            unlock_secret_object(&connection, &collection_path).await?;
+        }
+        let label = format!("{user}@{LINUX_KEYRING_SERVICE}:default");
+        let attributes = std::collections::HashMap::from([
+            ("service", LINUX_KEYRING_SERVICE),
+            ("username", user),
+            ("target", "default"),
+            ("application", "rust-keyring"),
+        ]);
+        let properties = std::collections::HashMap::from([
+            (
+                "org.freedesktop.Secret.Item.Label",
+                zbus::Variant::from(label.as_str()),
+            ),
+            (
+                "org.freedesktop.Secret.Item.Attributes",
+                zbus::Variant::from(attributes),
+            ),
+        ]);
+        let secret = (&session_path, &[] as &[u8], value.as_bytes(), "text/plain");
+        let (_, prompt_path): (zbus::OwnedObjectPath, zbus::OwnedObjectPath) = connection
+            .call_method(
+                Some("org.freedesktop.secrets"),
+                collection_path.as_str(),
+                Some("org.freedesktop.Secret.Collection"),
+                "CreateItem",
+                &(properties, secret, true),
+            )
+            .await
+            .map_err(|error| format!("Secret Service CreateItem failed: {error}"))?
+            .body()
+            .deserialize()
+            .map_err(|error| format!("Secret Service CreateItem reply invalid: {error}"))?;
+        if prompt_path.as_str() != "/" {
+            complete_secret_prompt(&connection, &prompt_path).await?;
+        }
+        Ok(())
+    })
+}
+
+#[cfg(all(target_os = "linux", not(test)))]
 fn load_or_create_linux_master_key() -> Result<[u8; KEYED_KEY_LEN], ProtectionError> {
     use base64::{Engine as _, engine::general_purpose::STANDARD};
     use keyring::Entry;
+
+    if let Some(host_bus) = host_secret_bus_address() {
+        match secret_service_get_on_bus(&host_bus, LINUX_KEYRING_MASTER_USER) {
+            Ok(Some(stored)) => return decode_master_key(&stored),
+            Ok(None) => {
+                let mut key = random_bytes_32();
+                let mut encoded = STANDARD.encode(key).into_bytes();
+                let write_result = std::str::from_utf8(&encoded)
+                    .map_err(|_| "master key encoding is not UTF-8".to_owned())
+                    .and_then(|value| {
+                        secret_service_set_on_bus(&host_bus, LINUX_KEYRING_MASTER_USER, value)
+                    });
+                wipe(&mut encoded);
+                match write_result {
+                    Ok(()) => return Ok(key),
+                    Err(error) => {
+                        wipe(&mut key);
+                        crate::diagnostics::event(
+                            "WARN",
+                            format!("host bus Secret Service write failed, falling back: {error}"),
+                        );
+                    }
+                }
+            }
+            Err(error) => {
+                crate::diagnostics::event(
+                    "WARN",
+                    format!("host bus Secret Service read failed, falling back: {error}"),
+                );
+            }
+        }
+    }
 
     ensure_secret_service();
     let entry = Entry::new(LINUX_KEYRING_SERVICE, LINUX_KEYRING_MASTER_USER).map_err(|error| {
@@ -637,6 +923,19 @@ fn load_or_create_linux_master_key() -> Result<[u8; KEYED_KEY_LEN], ProtectionEr
 #[cfg(all(target_os = "linux", not(test)))]
 fn load_linux_master_key() -> Result<[u8; KEYED_KEY_LEN], ProtectionError> {
     use keyring::Entry;
+
+    if let Some(host_bus) = host_secret_bus_address() {
+        match secret_service_get_on_bus(&host_bus, LINUX_KEYRING_MASTER_USER) {
+            Ok(Some(stored)) => return decode_master_key(&stored),
+            Ok(None) => {}
+            Err(error) => {
+                crate::diagnostics::event(
+                    "WARN",
+                    format!("host bus Secret Service read failed, falling back: {error}"),
+                );
+            }
+        }
+    }
 
     ensure_secret_service();
     let entry = Entry::new(LINUX_KEYRING_SERVICE, LINUX_KEYRING_MASTER_USER).map_err(|error| {
@@ -712,21 +1011,43 @@ fn unprotect_linux_legacy(protected: &[u8]) -> Result<Vec<u8>, ProtectionError> 
     use base64::{Engine as _, engine::general_purpose::STANDARD};
     use keyring::Entry;
 
-    ensure_secret_service();
-    let entry = Entry::new(LINUX_KEYRING_SERVICE, LINUX_KEYRING_LEGACY_USER).map_err(|error| {
-        crate::diagnostics::event(
-            "WARN",
-            format!("account session keyring entry creation failed: {error}"),
-        );
-        ProtectionError::Unavailable
-    })?;
-    let stored = entry.get_password().map_err(|error| {
-        crate::diagnostics::event(
-            "WARN",
-            format!("account session keyring read failed: {error}"),
-        );
-        ProtectionError::Unavailable
-    })?;
+    let stored = if let Some(host_bus) = host_secret_bus_address() {
+        match secret_service_get_on_bus(&host_bus, LINUX_KEYRING_LEGACY_USER) {
+            Ok(Some(value)) => Some(value),
+            Ok(None) => None,
+            Err(error) => {
+                crate::diagnostics::event(
+                    "WARN",
+                    format!("host bus legacy Secret Service read failed, falling back: {error}"),
+                );
+                None
+            }
+        }
+    } else {
+        None
+    };
+
+    let stored = match stored {
+        Some(value) => value,
+        None => {
+            ensure_secret_service();
+            let entry =
+                Entry::new(LINUX_KEYRING_SERVICE, LINUX_KEYRING_LEGACY_USER).map_err(|error| {
+                    crate::diagnostics::event(
+                        "WARN",
+                        format!("account session keyring entry creation failed: {error}"),
+                    );
+                    ProtectionError::Unavailable
+                })?;
+            entry.get_password().map_err(|error| {
+                crate::diagnostics::event(
+                    "WARN",
+                    format!("account session keyring read failed: {error}"),
+                );
+                ProtectionError::Unavailable
+            })?
+        }
+    };
     let mut pad = STANDARD.decode(stored.trim()).map_err(|error| {
         crate::diagnostics::event(
             "WARN",
@@ -906,6 +1227,33 @@ mod tests {
         std::fs::create_dir_all(data.join("kwalletd")).unwrap();
         std::fs::write(data.join("kwalletd").join("kdewallet.kwl"), b"wallet").unwrap();
         assert!(!kwallet_needs_setup(&script, &data));
+    }
+
+    #[test]
+    fn parent_runtime_bus_detects_nested_sessions_only() {
+        let dir = tempfile::tempdir().unwrap();
+        let nested = dir.path().join("nested_plasma");
+        std::fs::create_dir_all(&nested).unwrap();
+        assert_eq!(
+            parent_runtime_bus_address(Some(&nested), Some("unix:path=/tmp/dbus-nested")),
+            None
+        );
+
+        let bus_path = dir.path().join("bus");
+        #[cfg(unix)]
+        let _listener = std::os::unix::net::UnixListener::bind(&bus_path).unwrap();
+        #[cfg(not(unix))]
+        std::fs::write(&bus_path, b"").unwrap();
+
+        let expected = format!("unix:path={}", bus_path.to_str().unwrap());
+        assert_eq!(
+            parent_runtime_bus_address(Some(&nested), Some("unix:path=/tmp/dbus-nested")),
+            Some(expected.clone())
+        );
+        assert_eq!(
+            parent_runtime_bus_address(Some(&nested), Some(&expected)),
+            None
+        );
     }
 
     #[cfg(windows)]
