@@ -45,7 +45,8 @@ pub(super) fn transport_button(
         .tab_stop(enabled)
         .role(Role::Button)
         .aria_label(label)
-        .size(px(14.))
+        .size(px(TRANSPORT_BUTTON_HIT_TARGET_PX))
+        .rounded(px(PLAYER_ACTION_BUTTON_RADIUS_PX))
         .flex()
         .items_center()
         .justify_center()
@@ -81,8 +82,8 @@ pub(super) fn repeat_button(
         .tab_stop(enabled)
         .role(Role::Button)
         .aria_label(crate::i18n::text(mode.label()))
-        .relative()
-        .size(px(REPEAT_CONTROL_SIZE_PX))
+        .size(px(TRANSPORT_BUTTON_HIT_TARGET_PX))
+        .rounded(px(PLAYER_ACTION_BUTTON_RADIUS_PX))
         .flex()
         .items_center()
         .justify_center()
@@ -92,28 +93,36 @@ pub(super) fn repeat_button(
         .border_color(rgba(0x00000000))
         .focus_visible(|style| style.border_color(rgb(PRIMARY)))
         .app_tooltip(crate::i18n::text(mode.label()))
-        .child(hover_icon(
-            "repeat",
-            LocalIcon::Repeat.path(),
-            14.,
-            if active { PRIMARY } else { MUTED },
-            if active { PRIMARY } else { FOREGROUND },
-        ))
-        .when(mode == RepeatMode::One, |this| {
-            this.child(
-                div()
-                    .absolute()
-                    .right(px(REPEAT_ONE_BADGE_RIGHT_PX))
-                    .bottom(px(REPEAT_ONE_BADGE_BOTTOM_PX))
-                    .min_w(px(10.))
-                    .text_size(px(7.))
-                    .font_weight(FontWeight::BOLD)
-                    .line_height(px(7.))
-                    .text_center()
-                    .text_color(rgb(PRIMARY))
-                    .child("1"),
-            )
-        })
+        .child(
+            div()
+                .relative()
+                .size(px(REPEAT_CONTROL_SIZE_PX))
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(hover_icon(
+                    "repeat",
+                    LocalIcon::Repeat.path(),
+                    14.,
+                    if active { PRIMARY } else { MUTED },
+                    if active { PRIMARY } else { FOREGROUND },
+                ))
+                .when(mode == RepeatMode::One, |this| {
+                    this.child(
+                        div()
+                            .absolute()
+                            .right(px(REPEAT_ONE_BADGE_RIGHT_PX))
+                            .bottom(px(REPEAT_ONE_BADGE_BOTTOM_PX))
+                            .min_w(px(10.))
+                            .text_size(px(7.))
+                            .font_weight(FontWeight::BOLD)
+                            .line_height(px(7.))
+                            .text_center()
+                            .text_color(rgb(PRIMARY))
+                            .child("1"),
+                    )
+                }),
+        )
         .on_click(handler)
         .into_any_element()
 }
@@ -226,6 +235,7 @@ pub(super) fn close_button(
     compact: bool,
     handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> AnyElement {
+    let inset_expansion = (PLAYER_CLOSE_HIT_TARGET_PX - 16.) * 0.5;
     div()
         .id("close-player")
         .group("close-player")
@@ -234,9 +244,10 @@ pub(super) fn close_button(
         .role(Role::Button)
         .aria_label(crate::i18n::text("Close Player"))
         .absolute()
-        .top(px(5.))
-        .right(px(CLOSE_PLAYER_RIGHT_PX))
-        .size(px(16.))
+        .top(px(5. - inset_expansion))
+        .right(px(CLOSE_PLAYER_RIGHT_PX - inset_expansion))
+        .size(px(PLAYER_CLOSE_HIT_TARGET_PX))
+        .rounded(px(5.))
         .flex()
         .items_center()
         .justify_center()

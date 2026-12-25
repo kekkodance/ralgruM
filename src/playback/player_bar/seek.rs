@@ -35,10 +35,45 @@ pub(super) struct SeekPointerPaintState {
     pub(super) hitbox: Hitbox,
 }
 
+pub(super) const SEEK_DRAG_THRESHOLD_PX: f32 = 6.;
+
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(super) struct SeekPointerState {
     pub(super) active: bool,
     pub(super) moved: bool,
+    pub(super) press_x: f32,
+    pub(super) press_y: f32,
+}
+
+impl SeekPointerState {
+    pub(super) fn pending(press_x: f32, press_y: f32) -> Self {
+        Self {
+            active: true,
+            moved: false,
+            press_x,
+            press_y,
+        }
+    }
+
+    pub(super) fn update_move(&mut self, pointer_x: f32, pointer_y: f32) -> bool {
+        if !self.active {
+            return false;
+        }
+        if self.moved {
+            return true;
+        }
+        let dx = pointer_x - self.press_x;
+        let dy = pointer_y - self.press_y;
+        if dx * dx + dy * dy < SEEK_DRAG_THRESHOLD_PX * SEEK_DRAG_THRESHOLD_PX {
+            return false;
+        }
+        self.moved = true;
+        true
+    }
+
+    pub(super) fn commit_x(self, release_x: f32) -> f32 {
+        if self.moved { release_x } else { self.press_x }
+    }
 }
 
 pub(super) fn pointer_seek_fraction(pointer_x: f32, bounds: Bounds<Pixels>) -> f32 {
@@ -63,10 +98,10 @@ pub(super) fn register_seek_pointer_handlers(
             return;
         }
         if event.button == MouseButton::Left && down_hitbox.is_hovered(window) {
-            down_state.set(SeekPointerState {
-                active: true,
-                moved: false,
-            });
+            down_state.set(SeekPointerState::pending(
+                f32::from(event.position.x),
+                f32::from(event.position.y),
+            ));
             down_model.update(cx, |model, _| model.begin_new_seek_pointer_interaction());
             window.capture_pointer(down_hitbox.id);
             window.prevent_default();
@@ -84,14 +119,18 @@ pub(super) fn register_seek_pointer_handlers(
         }
         let mut pointer_state = move_state.get();
         if pointer_state.active && event.pressed_button == Some(MouseButton::Left) {
-            pointer_state.moved = true;
+            let dragging =
+                pointer_state.update_move(f32::from(event.position.x), f32::from(event.position.y));
             move_state.set(pointer_state);
-            let fraction = pointer_seek_fraction(f32::from(event.position.x), move_bounds);
-            move_model.update(cx, |model, cx| model.preview_seek_fraction(fraction, cx));
+            if dragging {
+                let fraction = pointer_seek_fraction(f32::from(event.position.x), move_bounds);
+                move_model.update(cx, |model, cx| model.preview_seek_fraction(fraction, cx));
+            }
             cx.stop_propagation();
         } else if pointer_state.active && event.pressed_button.is_none() {
             move_state.set(SeekPointerState::default());
-            let fraction = pointer_seek_fraction(f32::from(event.position.x), move_bounds);
+            let commit_x = pointer_state.commit_x(f32::from(event.position.x));
+            let fraction = pointer_seek_fraction(commit_x, move_bounds);
             move_model.update(cx, |model, cx| model.commit_seek_fraction(fraction, cx));
             window.release_pointer();
             window.prevent_default();
@@ -110,7 +149,8 @@ pub(super) fn register_seek_pointer_handlers(
         let pointer_state = up_state.get();
         if event.button == MouseButton::Left && pointer_state.active {
             up_state.set(SeekPointerState::default());
-            let fraction = pointer_seek_fraction(f32::from(event.position.x), up_bounds);
+            let commit_x = pointer_state.commit_x(f32::from(event.position.x));
+            let fraction = pointer_seek_fraction(commit_x, up_bounds);
             up_model.update(cx, |model, cx| model.commit_seek_fraction(fraction, cx));
             window.release_pointer();
             window.prevent_default();

@@ -53,8 +53,9 @@ pub(super) fn register_volume_pointer_handlers(
             cx.stop_propagation();
             window.refresh();
         } else if event.pressed_button.is_none() && pointer_state.is_active() {
+            let commit_x = pointer_state.commit_x(f32::from(event.position.x));
             if finish_volume_pointer_interaction(&move_state).is_some() {
-                let volume = pointer_seek_fraction(f32::from(event.position.x), move_bounds);
+                let volume = pointer_seek_fraction(commit_x, move_bounds);
                 move_model.update(cx, |model, cx| model.set_volume(volume, cx));
                 window.release_pointer();
                 window.prevent_default();
@@ -78,9 +79,10 @@ pub(super) fn register_volume_pointer_handlers(
             return;
         }
         if event.button == MouseButton::Left {
+            let commit_x = up_state.get().commit_x(f32::from(event.position.x));
             let released = finish_volume_pointer_interaction(&up_state);
             if released.is_some() {
-                let volume = pointer_seek_fraction(f32::from(event.position.x), up_bounds);
+                let volume = pointer_seek_fraction(commit_x, up_bounds);
                 up_model.update(cx, |model, cx| model.set_volume(volume, cx));
             } else if !matches!(up_state.get().phase, VolumePointerPhase::DirectRelease) {
                 return;
@@ -269,7 +271,7 @@ pub(super) enum VolumePointerRelease {
     Dragging,
 }
 
-pub(super) const VOLUME_DRAG_THRESHOLD_PX: f32 = 3.;
+pub(super) const VOLUME_DRAG_THRESHOLD_PX: f32 = 6.;
 
 impl VolumePointerState {
     pub(super) fn pending(press_x: f32, press_y: f32, held_value: f32) -> Self {
@@ -314,6 +316,13 @@ impl VolumePointerState {
             VolumePointerPhase::Idle
         };
         Some(release)
+    }
+
+    pub(super) fn commit_x(self, release_x: f32) -> f32 {
+        match self.phase {
+            VolumePointerPhase::PendingClick { press_x, .. } => press_x,
+            _ => release_x,
+        }
     }
 
     pub(super) fn motion_mode(self) -> VolumeMotionMode {

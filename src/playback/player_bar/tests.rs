@@ -2,10 +2,11 @@ use super::{
     CLOSE_PLAYER_COMPACT_TOOLTIP_GAP_PX, CLOSE_PLAYER_EXPANDED_TOOLTIP_GAP_PX,
     CLOSE_PLAYER_RIGHT_PX, FAVORITE_PINK, FadeMotion, PLAYER_ACTION_BUTTON_RADIUS_PX,
     PLAYER_ACTION_DISABLED_OPACITY, PLAYER_BAR_DESKTOP_HEIGHT_PX, PLAYER_CLOSE_GLYPH_PX,
-    PlayerBarLayout, PlayerBarLayoutMotion, PlayerBarMotion, QUALITY_BADGE_HEIGHT_PX,
-    QUALITY_BADGE_MIN_WIDTH_PX, QUALITY_BADGE_TEXT_OFFSET_PX, REPEAT_CONTROL_SIZE_PX,
-    REPEAT_ONE_BADGE_BOTTOM_PX, REPEAT_ONE_BADGE_RIGHT_PX, RectMotion, RightControlGeometry,
-    ScalarMotion, SeekFillMotion, SeekPointerState, VOLUME_DRAG_THRESHOLD_PX, VOLUME_GAP_PX,
+    PLAYER_CLOSE_HIT_TARGET_PX, PlayerBarLayout, PlayerBarLayoutMotion, PlayerBarMotion,
+    QUALITY_BADGE_HEIGHT_PX, QUALITY_BADGE_MIN_WIDTH_PX, QUALITY_BADGE_TEXT_OFFSET_PX,
+    REPEAT_CONTROL_SIZE_PX, REPEAT_ONE_BADGE_BOTTOM_PX, REPEAT_ONE_BADGE_RIGHT_PX, RectMotion,
+    RightControlGeometry, SEEK_DRAG_THRESHOLD_PX, ScalarMotion, SeekFillMotion, SeekPointerState,
+    TRANSPORT_BUTTON_HIT_TARGET_PX, VOLUME_DRAG_THRESHOLD_PX, VOLUME_GAP_PX,
     VOLUME_ICON_EM_HEIGHT_PX, VOLUME_ICON_FRAME_PX, VOLUME_MUTE_BUTTON_PX,
     VOLUME_SLIDER_CONTROL_HEIGHT_PX, VOLUME_SLIDER_WIDTH_PX, VOLUME_THUMB_DIAMETER_PX,
     VOLUME_TRACK_HEIGHT_PX, VolumeIconLevel, VolumeMotion, VolumeMotionMode, VolumePointerPhase,
@@ -315,13 +316,15 @@ fn pending_volume_click_holds_the_visible_value_until_release() {
 fn volume_pointer_crosses_threshold_once_and_enters_dragging() {
     let mut pointer = VolumePointerState::pending(20., 20., 0.5);
 
-    assert!(!pointer.update_move(22., 21.));
+    assert!(!pointer.update_move(24., 21.));
+    assert_eq!(pointer.commit_x(24.), 20.);
     assert!(matches!(
         pointer.phase,
         VolumePointerPhase::PendingClick { .. }
     ));
-    assert!(pointer.update_move(24., 20.));
+    assert!(pointer.update_move(20. + VOLUME_DRAG_THRESHOLD_PX, 20.));
     assert_eq!(pointer.phase, VolumePointerPhase::Dragging);
+    assert_eq!(pointer.commit_x(60.), 60.);
     assert!(!pointer.update_move(60., 20.));
     assert_eq!(pointer.phase, VolumePointerPhase::Dragging);
 }
@@ -647,6 +650,8 @@ fn seek_pointer_state_survives_a_simulated_rerender() {
     first_render_state.set(SeekPointerState {
         active: true,
         moved: true,
+        press_x: 10.,
+        press_y: 12.,
     });
 
     let rerender_state = state.clone();
@@ -656,8 +661,32 @@ fn seek_pointer_state_survives_a_simulated_rerender() {
         SeekPointerState {
             active: true,
             moved: true,
+            press_x: 10.,
+            press_y: 12.,
         }
     );
+}
+
+#[test]
+fn seek_pointer_click_ignores_subthreshold_release_jitter() {
+    let mut pointer = SeekPointerState::pending(40., 12.);
+    assert!(!pointer.update_move(44., 13.));
+    assert!(!pointer.moved);
+    assert_eq!(pointer.commit_x(44.), 40.);
+
+    assert!(pointer.update_move(40. + SEEK_DRAG_THRESHOLD_PX, 12.));
+    assert!(pointer.moved);
+    assert_eq!(pointer.commit_x(82.), 82.);
+}
+
+#[test]
+fn transport_and_close_hit_targets_are_enlarged_around_icons() {
+    const {
+        assert!(TRANSPORT_BUTTON_HIT_TARGET_PX >= 28.);
+        assert!(PLAYER_CLOSE_HIT_TARGET_PX >= 24.);
+        assert!(TRANSPORT_BUTTON_HIT_TARGET_PX > REPEAT_CONTROL_SIZE_PX);
+        assert!(PLAYER_CLOSE_HIT_TARGET_PX > PLAYER_CLOSE_GLYPH_PX);
+    }
 }
 
 #[test]

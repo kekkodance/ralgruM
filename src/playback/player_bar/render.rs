@@ -530,7 +530,7 @@ impl Render for PlaybackView {
                 div()
                     .flex()
                     .items_center()
-                    .gap(px(if narrow { 8. } else { 16. }))
+                    .gap(px(if narrow { 4. } else { 2. }))
                     // The mobile controls share this row with the extra action
                     // buttons, matching the original mobile footer markup.
                     .when(narrow, |this| {
@@ -567,14 +567,18 @@ impl Render for PlaybackView {
                             move |_, _, cx| model.update(cx, |model, cx| model.previous(cx))
                         },
                     ))
-                    .child(play_pause_button(
-                        matches!(status, PlaybackStatus::Playing | PlaybackStatus::Loading),
-                        play_enabled,
-                        {
-                            let model = self.model.clone();
-                            move |_, _, cx| model.update(cx, |model, cx| model.toggle(cx))
-                        },
-                    ))
+                    .child(
+                        div()
+                            .mx(px(if narrow { 2. } else { 7. }))
+                            .child(play_pause_button(
+                                matches!(status, PlaybackStatus::Playing | PlaybackStatus::Loading),
+                                play_enabled,
+                                {
+                                    let model = self.model.clone();
+                                    move |_, _, cx| model.update(cx, |model, cx| model.toggle(cx))
+                                },
+                            )),
+                    )
                     .child(transport_button(
                         "next",
                         LocalIcon::Next.path(),
