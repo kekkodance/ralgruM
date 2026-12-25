@@ -171,11 +171,13 @@ jobs:
         shell: bash
         run: bash scripts/build-appimage.sh
 
-      - name: Record the AppImage hash
+      - name: Record the AppImage and zsync hashes
         shell: bash
         run: |
           appimage=$(ls ralgruM-*-linux.AppImage)
+          zsync="$appimage.zsync"
           sha256sum "$appimage" > "$appimage.sha256"
+          sha256sum "$zsync" > "$zsync.sha256"
 
       - name: Transfer the Linux release AppImage
         uses: actions/upload-artifact@v7
@@ -184,6 +186,8 @@ jobs:
           path: |
             ralgruM-*-linux.AppImage
             ralgruM-*-linux.AppImage.sha256
+            ralgruM-*-linux.AppImage.zsync
+            ralgruM-*-linux.AppImage.zsync.sha256
           if-no-files-found: error
           compression-level: 0
 
@@ -231,13 +235,16 @@ jobs:
         shell: bash
         run: |
           # The digest files travel inside the artifacts, so a byte-exact
-          # check here proves the published AppImages are the tested builds.
-          # The glob below must not silently expand to nothing: two AppImages
-          # means two digests, so an empty match means the download failed.
+          # check here proves the published AppImages and zsync files are the
+          # tested builds. The glob below must not silently expand to nothing:
+          # two AppImages and two zsync files mean four digests total.
           shopt -s nullglob
-          digests=(artifacts/ralgruM-*-linux.AppImage.sha256)
-          if [ "${#digests[@]}" -ne 2 ]; then
-            echo "Expected 2 AppImage digest files, found ${#digests[@]} in artifacts/:" >&2
+          digests=(
+            artifacts/ralgruM-*-linux.AppImage.sha256
+            artifacts/ralgruM-*-linux.AppImage.zsync.sha256
+          )
+          if [ "${#digests[@]}" -ne 4 ]; then
+            echo "Expected 4 Linux digest files, found ${#digests[@]} in artifacts/:" >&2
             ls -la artifacts/ >&2 || true
             exit 1
           fi
@@ -245,7 +252,7 @@ jobs:
             # sha256sum --check resolves the bare filename recorded in the
             # digest against the current directory, not the digest's own
             # location, so each check runs from the directory holding both
-            # the digest and the AppImage it names.
+            # the digest and the file it names.
             (cd "$(dirname "$digest")" && sha256sum --check "$(basename "$digest")")
           done
           chmod +x artifacts/ralgruM-*-linux.AppImage
@@ -280,4 +287,4 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         shell: pwsh
         run: |
-          gh release create $env:RELEASE_TAG $env:RELEASE_EXE artifacts/ralgruM-x86_64-linux.AppImage artifacts/ralgruM-aarch64-linux.AppImage --title "ralgruM $env:RELEASE_VERSION" --notes-file artifacts/release-notes.md
+          gh release create $env:RELEASE_TAG $env:RELEASE_EXE artifacts/ralgruM-x86_64-linux.AppImage artifacts/ralgruM-x86_64-linux.AppImage.zsync artifacts/ralgruM-aarch64-linux.AppImage artifacts/ralgruM-aarch64-linux.AppImage.zsync --title "ralgruM $env:RELEASE_VERSION" --notes-file artifacts/release-notes.md

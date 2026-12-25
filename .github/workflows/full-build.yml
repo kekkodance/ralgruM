@@ -144,5 +144,7 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: ralgruM-linux-${{ matrix.target }}-${{ github.sha }}
-          path: ralgruM-*-linux.AppImage
+          path: |
+            ralgruM-*-linux.AppImage
+            ralgruM-*-linux.AppImage.zsync
           if-no-files-found: error

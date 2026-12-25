@@ -39,6 +39,15 @@ declare -A TYPE2_RUNTIME_SHA256=(
 
 binary="$root/target/release/ralgruM"
 [ -x "$binary" ] || { echo "Missing release binary at $binary" >&2; exit 1; }
+command -v zsyncmake >/dev/null 2>&1 || {
+  echo "Missing zsyncmake; install zsync before packaging" >&2
+  exit 1
+}
+app_version="${RELEASE_VERSION:-}"
+if [ -z "$app_version" ]; then
+  app_version="$(awk -F'"' '/^version = / { print $2; exit }' "$root/Cargo.toml")"
+fi
+[ -n "$app_version" ] || { echo "Could not determine application version from Cargo.toml" >&2; exit 1; }
 appindicator_library="$(ldconfig -p | awk '$1 ~ /^lib(ayatana-)?appindicator3\.so\.1$/ { print $NF; exit }' || true)"
 [ -n "$appindicator_library" ] || {
   echo "Missing libayatana-appindicator3.so.1; install libayatana-appindicator3-1 before packaging" >&2
@@ -123,17 +132,18 @@ mkdir -p "$appdir/usr/bin" "$appdir/usr/share/applications" "$appdir/usr/share/i
 
 install -m 0755 "$binary" "$appdir/usr/bin/ralgruM"
 install -m 0644 "$root/assets/app-icon-512.png" "$appdir/usr/share/icons/hicolor/512x512/apps/ralgruM.png"
-cat > "$appdir/usr/share/applications/ralgruM.desktop" <<'EOF'
+cat > "$appdir/usr/share/applications/ralgruM.desktop" <<EOF
 [Desktop Entry]
 Type=Application
 Name=ralgruM
 Comment=ralgruM music player
-Exec=ralgruM
+Exec=ralgruM %u
 Icon=ralgruM
 Terminal=false
 Categories=Audio;AudioVideo;
 MimeType=x-scheme-handler/ralgrum;
 StartupWMClass=ralgruM
+X-AppImage-Version=$app_version
 EOF
 
 # WebKitGTK runs rendering and networking in separate helper processes.
@@ -432,9 +442,21 @@ curl -fsSL -o "$runtime" "$TYPE2_RUNTIME_URL"
 echo "${TYPE2_RUNTIME_SHA256[$arch]}  $runtime" | sha256sum -c -
 
 cd "$root"
-rm -f ./*.AppImage
+rm -f ./*.AppImage ./*.AppImage.zsync
 out="$root/ralgruM-$arch-linux.AppImage"
-ARCH="$arch" "$appimagetool" --runtime-file "$runtime" "$appdir" "$out"
+update_info="gh-releases-zsync|kekkodance|ralgruM|latest|ralgruM-$arch-linux.AppImage.zsync"
+ARCH="$arch" "$appimagetool" -u "$update_info" --runtime-file "$runtime" "$appdir" "$out"
 [ -f "$out" ] || { echo "appimagetool did not produce $out" >&2; exit 1; }
+[ -f "$out.zsync" ] || { echo "appimagetool did not produce $out.zsync" >&2; exit 1; }
+if command -v readelf >/dev/null 2>&1; then
+  readelf --string-dump=.upd_info --wide "$out" | grep -F -q "$update_info" || {
+    echo "AppImage .upd_info section does not contain $update_info" >&2
+    exit 1
+  }
+fi
+grep -a -q '^SHA-1:' "$out.zsync" || {
+  echo "Generated zsync metadata $out.zsync is missing its SHA-1 header" >&2
+  exit 1
+}
 chmod 0755 "$out"
-echo "Created $out"
+echo "Created $out and $out.zsync"

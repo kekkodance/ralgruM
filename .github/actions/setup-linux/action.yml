@@ -71,7 +71,8 @@ runs:
           libegl-dev \
           libvulkan-dev \
           pkg-config \
-          desktop-file-utils
+          desktop-file-utils \
+          zsync
         cp -n /var/cache/apt/archives/*.deb "$APT_ARCHIVES"/ 2>/dev/null || true
 
     - name: Save apt package cache
