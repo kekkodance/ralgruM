@@ -327,6 +327,8 @@ fn main() {
                     }
                     tray::install(cx, window, view.downgrade());
                     #[cfg(target_os = "linux")]
+                    platform::linux_window::apply_window_icon(window, cx);
+                    #[cfg(target_os = "linux")]
                     platform::linux_power::install(cx, view.downgrade());
                     for entity in initial_browser_links.drain(..) {
                         view.update(cx, |app, cx| app.open_browser_link(entity, cx));

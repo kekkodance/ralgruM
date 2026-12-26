@@ -1430,33 +1430,36 @@ impl Render for LyricsPanel {
                                             .child(crate::i18n::text("Lyrics")),
                                     ),
                             )
-                            .when(detached, |this| {
-                                let playback = self.playback.clone();
-                                this.child(crate::music_ui::ghost_icon_button_with_nudge(
-                                    "lyrics-always-on-top",
-                                    if playback.read(cx).state.popout_always_on_top() {
-                                        LocalIcon::Thumbtack
-                                    } else {
-                                        LocalIcon::ThumbtackSlash
-                                    },
-                                    if playback.read(cx).state.popout_always_on_top() {
-                                        crate::i18n::text("Disable always on top")
-                                    } else {
-                                        crate::i18n::text("Enable always on top")
-                                    },
-                                    12.,
-                                    0.,
-                                    {
-                                        let playback = playback.clone();
-                                        move |_, _, cx| {
-                                            playback.update(cx, |playback, cx| {
-                                                playback.state.toggle_popout_always_on_top();
-                                                cx.notify();
-                                            });
-                                        }
-                                    },
-                                ))
-                            })
+                            .when(
+                                detached && !crate::platform::is_gamescope_session(),
+                                |this| {
+                                    let playback = self.playback.clone();
+                                    this.child(crate::music_ui::ghost_icon_button_with_nudge(
+                                        "lyrics-always-on-top",
+                                        if playback.read(cx).state.popout_always_on_top() {
+                                            LocalIcon::Thumbtack
+                                        } else {
+                                            LocalIcon::ThumbtackSlash
+                                        },
+                                        if playback.read(cx).state.popout_always_on_top() {
+                                            crate::i18n::text("Disable always on top")
+                                        } else {
+                                            crate::i18n::text("Enable always on top")
+                                        },
+                                        12.,
+                                        0.,
+                                        {
+                                            let playback = playback.clone();
+                                            move |_, _, cx| {
+                                                playback.update(cx, |playback, cx| {
+                                                    playback.state.toggle_popout_always_on_top();
+                                                    cx.notify();
+                                                });
+                                            }
+                                        },
+                                    ))
+                                },
+                            )
                             .when(detached, |this| {
                                 this.child(font_control::popout_font_size_control(
                                     self.popout_font_slider.clone(),

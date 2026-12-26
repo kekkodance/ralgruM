@@ -50,6 +50,22 @@ mod linux_impl {
     /// requests and `navigator.userAgent`. Keep it in sync with the platform
     /// reported by `SOUNDCLOUD_SAFARI_SPOOF_SCRIPT`.
     const SOUNDCLOUD_USER_AGENT: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.6 Safari/605.1.15";
+    const APP_ICON: &[u8] = include_bytes!("../../assets/app-icon.png");
+
+    fn load_window_icon() -> Option<gtk::gdk_pixbuf::Pixbuf> {
+        let image = image::load_from_memory(APP_ICON).ok()?.into_rgba8();
+        let (width, height) = image.dimensions();
+        let bytes = glib::Bytes::from_owned(image.into_raw());
+        Some(gtk::gdk_pixbuf::Pixbuf::from_bytes(
+            &bytes,
+            gtk::gdk_pixbuf::Colorspace::Rgb,
+            true,
+            8,
+            width as i32,
+            height as i32,
+            (width * 4) as i32,
+        ))
+    }
 
     /// WebKitGTK reports `Linux x86_64` even when the user agent says
     /// macOS. DataDome compares the two, so make the JavaScript platform
@@ -493,6 +509,9 @@ mod linux_impl {
         window.set_default_size(width, height);
         window.set_position(WindowPosition::Center);
         window.set_resizable(true);
+        if let Some(icon) = load_window_icon() {
+            window.set_icon(Some(&icon));
+        }
         let container = gtk::Box::new(gtk::Orientation::Vertical, 0);
         window.add(&container);
         emit_diag("INFO", "sign-in webview GTK window ready");

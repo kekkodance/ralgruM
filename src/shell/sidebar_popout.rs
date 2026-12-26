@@ -71,6 +71,7 @@ pub(super) fn open_or_focus_popout(
     let opened = cx.open_window(
         WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
+            app_id: Some("ralgruM".into()),
             titlebar: Some(TitlebarOptions {
                 title: Some(crate::platform::POPOUT_WINDOW_TITLE.into()),
                 appears_transparent: true,
@@ -168,6 +169,8 @@ fn build_root(
     if let Some(raw) = crate::media_control::window_handle(window) {
         crate::windows_chrome::apply_app_window_chrome(windows::Win32::Foundation::HWND(raw as _));
     }
+    #[cfg(target_os = "linux")]
+    crate::platform::linux_window::apply_window_icon(window, cx);
     let view =
         cx.new(|cx| SidebarPopoutRoot::new(playback.clone(), lyrics.clone(), queue.clone(), cx));
     let weak = view.downgrade();

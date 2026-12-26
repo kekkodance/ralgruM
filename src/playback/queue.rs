@@ -729,33 +729,36 @@ impl Render for QueuePanel {
                                     },
                                 ))
                             })
-                            .when(self.detached(cx), |this| {
-                                let playback = self.playback.clone();
-                                this.child(crate::music_ui::ghost_icon_button_with_nudge(
-                                    "queue-always-on-top",
-                                    if playback.read(cx).state.popout_always_on_top() {
-                                        LocalIcon::Thumbtack
-                                    } else {
-                                        LocalIcon::ThumbtackSlash
-                                    },
-                                    if playback.read(cx).state.popout_always_on_top() {
-                                        crate::i18n::text("Disable always on top")
-                                    } else {
-                                        crate::i18n::text("Enable always on top")
-                                    },
-                                    12.,
-                                    0.,
-                                    {
-                                        let playback = playback.clone();
-                                        move |_, _, cx| {
-                                            playback.update(cx, |playback, cx| {
-                                                playback.state.toggle_popout_always_on_top();
-                                                cx.notify();
-                                            });
-                                        }
-                                    },
-                                ))
-                            })
+                            .when(
+                                self.detached(cx) && !crate::platform::is_gamescope_session(),
+                                |this| {
+                                    let playback = self.playback.clone();
+                                    this.child(crate::music_ui::ghost_icon_button_with_nudge(
+                                        "queue-always-on-top",
+                                        if playback.read(cx).state.popout_always_on_top() {
+                                            LocalIcon::Thumbtack
+                                        } else {
+                                            LocalIcon::ThumbtackSlash
+                                        },
+                                        if playback.read(cx).state.popout_always_on_top() {
+                                            crate::i18n::text("Disable always on top")
+                                        } else {
+                                            crate::i18n::text("Enable always on top")
+                                        },
+                                        12.,
+                                        0.,
+                                        {
+                                            let playback = playback.clone();
+                                            move |_, _, cx| {
+                                                playback.update(cx, |playback, cx| {
+                                                    playback.state.toggle_popout_always_on_top();
+                                                    cx.notify();
+                                                });
+                                            }
+                                        },
+                                    ))
+                                },
+                            )
                             .child(crate::music_ui::ghost_close_button_with_icon_size(
                                 "queue-close",
                                 crate::music_ui::PANEL_CLOSE_ICON_SIZE_PX,

@@ -41,14 +41,15 @@ const LINUX_PREFERRED_SAMPLE_RATE: u32 = 48_000;
 
 #[cfg(any(target_os = "linux", test))]
 const fn linux_buffer_frames(sample_rate_hz: u32) -> u32 {
-    // Keep each ALSA/PipeWire period near 43-46 ms across standard and Hi-Res
-    // sample rates.
+    // Keep each ALSA/PipeWire period near 85-93 ms (double-buffered to
+    // ~170-186 ms) so non-integer rate ratios against PipeWire's 48 kHz
+    // quantum always leave two full quanta of underrun headroom.
     if sample_rate_hz > 96_000 {
-        8_192
+        16_384
     } else if sample_rate_hz > 48_000 {
-        4_096
+        8_192
     } else {
-        2_048
+        4_096
     }
 }
 

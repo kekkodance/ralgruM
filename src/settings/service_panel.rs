@@ -278,12 +278,14 @@ impl SettingsView {
                                 .text_size(px(11.5))
                                 .line_height(px(17.25))
                                 .text_color(rgb(MUTED))
-                                .child(if cfg!(windows) {
-                                    "A secure window will open. Sign in there and ralgruM will save the session automatically."
-                                        .to_string()
+                                .child(if cfg!(any(windows, target_os = "linux")) {
+                                    crate::i18n::text(
+                                        "A secure window will open. Sign in there and ralgruM will save the session automatically.",
+                                    )
                                 } else {
-                                    "Enter the required session credentials below to validate and save the account."
-                                        .to_string()
+                                    crate::i18n::text(
+                                        "Enter the required session credentials below to validate and save the account.",
+                                    )
                                 }),
                         )
                     })
@@ -365,7 +367,7 @@ impl SettingsView {
                                 ),
                         )
                     })
-                    .when(!signed_in && cfg!(not(windows)), |this| {
+                    .when(!signed_in && cfg!(not(any(windows, target_os = "linux"))), |this| {
                         this.child(credential_fields(self, service)).child(
                             div()
                                 .id(format!("{service_key}-validate-login-tooltip"))

@@ -27,11 +27,13 @@ const KWIN_SCRIPT_INTERFACE: &str = "org.kde.kwin.Script";
 /// A freshly opened window may not be in the compositor's stacking order on
 /// the frame that requests a state change, so let it settle first.
 const WINDOW_SETTLE_DELAY: Duration = Duration::from_millis(150);
+const APP_ICON: &[u8] = include_bytes!("../../assets/app-icon.png");
 
 static REQUESTS: OnceLock<Sender<WindowRequest>> = OnceLock::new();
 static UNSUPPORTED_WARNING: AtomicBool = AtomicBool::new(false);
 static SCRIPT_COUNTER: AtomicU64 = AtomicU64::new(0);
 static SCRIPT_LOCK: Mutex<()> = Mutex::new(());
+static NET_WM_ICON_DATA: OnceLock<Option<Vec<u32>>> = OnceLock::new();
 
 #[derive(Clone, Copy)]
 enum WindowRequest {
@@ -47,6 +49,81 @@ pub(crate) fn set_always_on_top(always_on_top: bool) {
 /// Clears the minimized state and focuses the main window through KWin.
 pub(crate) fn restore_main_window() {
     send(WindowRequest::RestoreMain);
+}
+
+/// Sets `_NET_WM_ICON` on an X11 window so X11 compositors and gamescope's
+/// taskbar show the application icon instead of a placeholder. Wayland
+/// windows return no X11 handle and resolve their icon via `app_id`.
+pub(crate) fn apply_window_icon(window: &gpui::Window, cx: &gpui::App) {
+    let Some(handle) = crate::media_control::window_handle(window) else {
+        return;
+    };
+    let Ok(xid) = u32::try_from(handle) else {
+        return;
+    };
+    cx.background_executor()
+        .spawn(async move {
+            if let Err(error) = set_x11_window_icon(xid) {
+                crate::diagnostics::event(
+                    "WARN",
+                    format!("could not set X11 window icon: {error}"),
+                );
+            }
+        })
+        .detach();
+}
+
+fn encode_ewmh_icon(image: &image::RgbaImage) -> Vec<u32> {
+    let (width, height) = image.dimensions();
+    let mut out = Vec::with_capacity(2 + (width as usize) * (height as usize));
+    out.push(width);
+    out.push(height);
+    for pixel in image.pixels() {
+        let [r, g, b, a] = pixel.0;
+        out.push((u32::from(a) << 24) | (u32::from(r) << 16) | (u32::from(g) << 8) | u32::from(b));
+    }
+    out
+}
+
+fn ewmh_icon_data() -> Option<&'static [u32]> {
+    NET_WM_ICON_DATA
+        .get_or_init(|| {
+            let decoded = image::load_from_memory(APP_ICON).ok()?;
+            let mut data = Vec::new();
+            for size in [32_u32, 64, 128] {
+                let resized = decoded
+                    .resize_exact(size, size, image::imageops::FilterType::Lanczos3)
+                    .into_rgba8();
+                data.extend(encode_ewmh_icon(&resized));
+            }
+            Some(data)
+        })
+        .as_deref()
+}
+
+fn set_x11_window_icon(xid: u32) -> Result<(), String> {
+    use x11rb::{
+        protocol::xproto::{AtomEnum, ConnectionExt as _, PropMode},
+        wrapper::ConnectionExt as _,
+    };
+
+    let Some(icon_data) = ewmh_icon_data() else {
+        return Err("could not decode embedded app icon".to_owned());
+    };
+    let (connection, _) = x11rb::connect(None)
+        .map_err(|error| format!("could not connect to X11 display: {error}"))?;
+    let atom = connection
+        .intern_atom(false, b"_NET_WM_ICON")
+        .map_err(|error| format!("could not request _NET_WM_ICON atom: {error}"))?
+        .reply()
+        .map_err(|error| format!("could not resolve _NET_WM_ICON atom: {error}"))?
+        .atom;
+    connection
+        .change_property32(PropMode::REPLACE, xid, atom, AtomEnum::CARDINAL, icon_data)
+        .map_err(|error| format!("could not queue _NET_WM_ICON property change: {error}"))?
+        .check()
+        .map_err(|error| format!("X11 server rejected _NET_WM_ICON property: {error}"))?;
+    Ok(())
 }
 
 fn send(request: WindowRequest) {
@@ -262,5 +339,14 @@ mod tests {
     fn script_strings_escape_quotes() {
         assert_eq!(js_string("ralgruM Popout"), "'ralgruM Popout'");
         assert_eq!(js_string("it's"), "'it\\'s'");
+    }
+
+    #[test]
+    fn ewmh_icon_encodes_dimensions_and_argb_pixels() {
+        let image =
+            image::RgbaImage::from_raw(2, 1, vec![0x11, 0x22, 0x33, 0xFF, 0xAA, 0xBB, 0xCC, 0x80])
+                .expect("valid test image");
+        let encoded = encode_ewmh_icon(&image);
+        assert_eq!(encoded, vec![2, 1, 0xFF112233, 0x80AABBCC]);
     }
 }
