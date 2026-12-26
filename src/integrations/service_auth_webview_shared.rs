@@ -162,23 +162,60 @@ pub(crate) fn cookie_name(service: AuthService) -> &'static str {
     }
 }
 
+pub(crate) fn find_cookie_value<'a>(
+    cookies: impl IntoIterator<Item = (&'a str, &'a str)>,
+    expected_name: &str,
+) -> Option<String> {
+    cookies
+        .into_iter()
+        .find(|(name, _)| *name == expected_name)
+        .map(|(_, value)| value.trim().to_owned())
+        .filter(|value| !value.is_empty())
+}
+
+pub(crate) fn format_cookie_header<'a>(
+    cookies: impl IntoIterator<Item = (&'a str, &'a str)>,
+    skip_case_insensitive: Option<&str>,
+) -> Option<String> {
+    let value = cookies
+        .into_iter()
+        .filter_map(|(name, value)| {
+            let name = name.trim();
+            let value = value.trim();
+            let skip =
+                skip_case_insensitive.is_some_and(|excluded| name.eq_ignore_ascii_case(excluded));
+            let valid = !name.is_empty()
+                && !value.is_empty()
+                && !skip
+                && !name.chars().any(char::is_control)
+                && !value.chars().any(char::is_control);
+            valid.then(|| format!("{name}={value}"))
+        })
+        .collect::<Vec<_>>()
+        .join("; ");
+    (!value.is_empty()).then_some(value)
+}
+
 /// Extracts the rotating SoundCloud refresh cookie from a harvested
 /// soundcloud.com cookie list. The access token cookie is polled
 /// separately because the refresh cookie may appear a moment later.
 pub(crate) fn soundcloud_refresh_token<'a>(
     cookies: impl IntoIterator<Item = (&'a str, &'a str)>,
 ) -> Option<String> {
-    cookies
-        .into_iter()
-        .find(|(name, _)| *name == SOUNDCLOUD_REFRESH_COOKIE_NAME)
-        .map(|(_, value)| value.trim().to_owned())
-        .filter(|value| !value.is_empty())
+    find_cookie_value(cookies, SOUNDCLOUD_REFRESH_COOKIE_NAME)
 }
 
 pub(crate) fn navigation_allowed(raw_url: &str) -> bool {
     Url::parse(raw_url)
         .map(|url| matches!(url.scheme(), "https" | "about"))
         .unwrap_or(false)
+}
+
+/// Popup windows opened by OAuth SDKs often start at an empty URL or
+/// `about:blank` before the opener assigns `popup.location`. Subsequent
+/// navigations inside the popup are still filtered by `navigation_allowed`.
+pub(crate) fn popup_navigation_allowed(raw_url: &str) -> bool {
+    raw_url.trim().is_empty() || navigation_allowed(raw_url)
 }
 
 pub(crate) fn is_soundcloud_redirect(raw_url: &str) -> bool {

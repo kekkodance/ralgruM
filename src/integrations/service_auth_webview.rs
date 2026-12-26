@@ -978,4 +978,47 @@ mod tests {
             Path::new("/tmp/app/usr/bin").join(HELPER_BINARY_NAME)
         );
     }
+
+    #[test]
+    fn shared_cookie_and_popup_helpers_filter_invalid_entries() {
+        use super::webview_shared::{
+            find_cookie_value, format_cookie_header, popup_navigation_allowed,
+        };
+
+        assert_eq!(
+            find_cookie_value([("sid", "abc"), ("arl", "  secret-arl  ")], "arl"),
+            Some("secret-arl".into())
+        );
+        assert_eq!(find_cookie_value([("arl", "   ")], "arl"), None);
+
+        assert_eq!(
+            format_cookie_header(
+                [
+                    ("arl", "secret"),
+                    ("ARL", "secret-upper"),
+                    ("sid", " s1 "),
+                    ("empty", "   "),
+                    ("bad", "val\nue"),
+                    ("dzr_uniq_id", "u1"),
+                ],
+                Some("arl"),
+            ),
+            Some("sid=s1; dzr_uniq_id=u1".into())
+        );
+        assert_eq!(format_cookie_header([("arl", "only")], Some("arl")), None);
+        assert_eq!(
+            format_cookie_header([("oauth_token", "t1"), ("datadome", "d1")], None),
+            Some("oauth_token=t1; datadome=d1".into())
+        );
+
+        assert!(popup_navigation_allowed(""));
+        assert!(popup_navigation_allowed("   "));
+        assert!(popup_navigation_allowed("about:blank"));
+        assert!(popup_navigation_allowed(
+            "https://accounts.google.com/o/oauth2/auth"
+        ));
+        assert!(!popup_navigation_allowed("http://accounts.google.com/"));
+        assert!(!popup_navigation_allowed("javascript:alert(1)"));
+        assert!(!popup_navigation_allowed("file:///etc/passwd"));
+    }
 }
