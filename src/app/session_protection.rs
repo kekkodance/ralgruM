@@ -845,6 +845,11 @@ fn secret_service_set_on_bus(address: &str, user: &str, value: &str) -> Result<(
     })
 }
 
+#[cfg(target_os = "linux")]
+fn is_missing_keyring_entry(error: &keyring::Error) -> bool {
+    matches!(error, keyring::Error::NoEntry)
+}
+
 #[cfg(all(target_os = "linux", not(test)))]
 fn load_or_create_linux_master_key() -> Result<[u8; KEYED_KEY_LEN], ProtectionError> {
     use base64::{Engine as _, engine::general_purpose::STANDARD};
@@ -893,7 +898,7 @@ fn load_or_create_linux_master_key() -> Result<[u8; KEYED_KEY_LEN], ProtectionEr
 
     match entry.get_password() {
         Ok(stored) => decode_master_key(&stored),
-        Err(keyring::Error::NoEntry) => {
+        Err(error) if is_missing_keyring_entry(&error) => {
             let mut key = random_bytes_32();
             let mut encoded = STANDARD.encode(key).into_bytes();
             let write_result = std::str::from_utf8(&encoded)
@@ -1254,6 +1259,16 @@ mod tests {
             parent_runtime_bus_address(Some(&nested), Some(&expected)),
             None
         );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn missing_keyring_entry_is_distinguished_from_backend_errors() {
+        assert!(is_missing_keyring_entry(&keyring::Error::NoEntry));
+        assert!(!is_missing_keyring_entry(&keyring::Error::Invalid(
+            "master key".into(),
+            "not UTF-8".into(),
+        )));
     }
 
     #[cfg(windows)]

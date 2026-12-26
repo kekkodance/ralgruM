@@ -33,8 +33,6 @@ use derive_more::{Deref, DerefMut};
 use futures::channel::oneshot;
 use gpui_util::post_inc;
 use gpui_util::{ResultExt, measure};
-use itertools::FoldWhile::{Continue, Done};
-use itertools::Itertools;
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 use objc2_core_foundation::CFRetained;
 #[cfg(any(target_os = "macos", target_os = "ios"))]
@@ -54,7 +52,7 @@ use std::{
     hash::{Hash, Hasher},
     marker::PhantomData,
     mem,
-    ops::{DerefMut, Range},
+    ops::{ControlFlow, DerefMut, Range},
     rc::Rc,
     sync::{
         Arc, Weak,
@@ -1156,18 +1154,20 @@ impl Frame {
     }
 
     pub(crate) fn cursor_style(&self, window: &Window) -> Option<CursorStyle> {
-        self.cursor_styles
+        match self
+            .cursor_styles
             .iter()
             .rev()
-            .fold_while(None, |style, request| match request.hitbox_id {
-                None => Done(Some(request.style)),
-                Some(hitbox_id) => Continue(style.or_else(|| {
+            .try_fold(None, |style, request| match request.hitbox_id {
+                None => ControlFlow::Break(Some(request.style)),
+                Some(hitbox_id) => ControlFlow::Continue(style.or_else(|| {
                     hitbox_id
                         .is_hovered_ignoring_last_input(window)
                         .then_some(request.style)
                 })),
-            })
-            .into_inner()
+            }) {
+            ControlFlow::Break(style) | ControlFlow::Continue(style) => style,
+        }
     }
 
     pub(crate) fn hit_test(&self, position: Point<Pixels>) -> HitTest {

@@ -54,7 +54,7 @@ jobs:
         run: cargo fmt --package ralgrum-gpui -- --check
 
       - name: Check Cargo metadata
-        run: cargo metadata --locked --no-deps
+        run: cargo metadata --format-version 1 --locked --no-deps
 
       - name: Reject source-text tests
         shell: pwsh
@@ -97,7 +97,7 @@ jobs:
         run: cargo fmt --package ralgrum-gpui -- --check
 
       - name: Check Cargo metadata
-        run: cargo metadata --locked --no-deps
+        run: cargo metadata --format-version 1 --locked --no-deps
 
       - name: Reject source-text tests
         shell: pwsh

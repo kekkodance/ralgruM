@@ -4,6 +4,8 @@ use std::fmt;
 
 use reqwest::Client;
 use tokio_util::sync::CancellationToken;
+#[cfg(windows)]
+use wmi as _;
 
 use crate::{
     murglar_backend::{AccessToken, AccountError, AccountExtras, AccountProfile},

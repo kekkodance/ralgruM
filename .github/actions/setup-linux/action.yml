@@ -42,7 +42,7 @@ runs:
         set -euo pipefail
         mkdir -p "$APT_ARCHIVES"
         if compgen -G "$APT_ARCHIVES/*.deb" > /dev/null; then
-          sudo cp -n "$APT_ARCHIVES"/*.deb /var/cache/apt/archives/
+          sudo cp --update=none "$APT_ARCHIVES"/*.deb /var/cache/apt/archives/
         fi
         sudo apt-get update
         # glib-networking provides the GIO GnuTLS module that the AppImage
@@ -73,7 +73,7 @@ runs:
           pkg-config \
           desktop-file-utils \
           zsync
-        cp -n /var/cache/apt/archives/*.deb "$APT_ARCHIVES"/ 2>/dev/null || true
+        cp --update=none /var/cache/apt/archives/*.deb "$APT_ARCHIVES"/ 2>/dev/null || true
 
     - name: Save apt package cache
       if: ${{ steps.apt-cache.outputs.cache-hit != 'true' && (inputs.cache-save-if == '' || inputs.cache-save-if == 'true') }}
