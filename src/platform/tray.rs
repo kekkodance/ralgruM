@@ -435,16 +435,20 @@ mod windows_impl {
     }
 
     pub(super) fn restore_main_window(cx: &mut App) {
-        let Some(main_window) = cx.try_global::<TrayController>().map(|c| c.main_window) else {
+        let Some((main_window, shell)) = cx
+            .try_global::<TrayController>()
+            .map(|c| (c.main_window, c.shell.clone()))
+        else {
             return;
         };
-        let _ = main_window.update(cx, |_, window, _| {
+        let _ = main_window.update(cx, |_, window, cx| {
             if let Some(hwnd) = media_control::window_handle(window) {
                 set_window_visibility(hwnd, true);
             }
             // SW_SHOW leaves maximized windows maximized, while the native
             // helper chooses SW_RESTORE only for minimized windows.
             window.activate_window();
+            let _ = shell.update(cx, |app, cx| app.set_background_ui_suspended(false, cx));
         });
     }
 
@@ -460,7 +464,10 @@ mod windows_impl {
                 set_window_visibility(hwnd, true);
             }
             shell
-                .update(cx, |app, cx| app.open_general_settings(window, cx))
+                .update(cx, |app, cx| {
+                    app.set_background_ui_suspended(false, cx);
+                    app.open_general_settings(window, cx);
+                })
                 .ok();
             window.activate_window();
         });
@@ -1795,6 +1802,9 @@ mod linux_impl {
     }
 
     pub(super) fn restore_main_window(cx: &mut App) {
+        let shell = cx
+            .try_global::<TrayController>()
+            .map(|controller| controller.shell.clone());
         let Some(main_window) = cx
             .try_global::<TrayController>()
             .map(|c| c.main_window)
@@ -1802,7 +1812,7 @@ mod linux_impl {
         else {
             return;
         };
-        let _ = main_window.update(cx, |_, window, _| {
+        let _ = main_window.update(cx, |_, window, cx| {
             // activate is the cross-platform GPUI path: on Wayland it
             // requests an activation token, on X11 it sends
             // _NET_ACTIVE_WINDOW. KWin does not reliably clear a minimized
@@ -1810,6 +1820,9 @@ mod linux_impl {
             // restore and focus the window by caption.
             window.activate_window();
             crate::linux_window::restore_main_window();
+            if let Some(shell) = shell {
+                let _ = shell.update(cx, |app, cx| app.set_background_ui_suspended(false, cx));
+            }
         });
     }
 
@@ -1823,7 +1836,10 @@ mod linux_impl {
         let _ = main_window.update(cx, |_, window, cx| {
             window.activate_window();
             shell
-                .update(cx, |app, cx| app.open_general_settings(window, cx))
+                .update(cx, |app, cx| {
+                    app.set_background_ui_suspended(false, cx);
+                    app.open_general_settings(window, cx);
+                })
                 .ok();
         });
     }

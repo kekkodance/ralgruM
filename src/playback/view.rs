@@ -56,12 +56,7 @@ pub(crate) const fn poll_interval_for_state(
     status: PlaybackStatus,
     has_pending_work: bool,
 ) -> Duration {
-    if has_pending_work
-        || matches!(
-            status,
-            PlaybackStatus::Loading | PlaybackStatus::Playing | PlaybackStatus::Paused
-        )
-    {
+    if has_pending_work || matches!(status, PlaybackStatus::Loading | PlaybackStatus::Playing) {
         ACTIVE_POLL_INTERVAL
     } else {
         IDLE_POLL_INTERVAL
@@ -645,10 +640,20 @@ impl PlaybackModel {
     }
 
     fn poll_interval(&self) -> Duration {
-        poll_interval_for_state(
-            self.state.status,
-            self.pending_output_resume.is_some() || self.wake_stall_probe.is_some(),
-        )
+        let buffering_in_foreground = !self.background_ui_suspended
+            && self.state.status == PlaybackStatus::Paused
+            && self.download_progress.lock().ok().is_some_and(|progress| {
+                progress.generation == self.state.generation && !progress.fully_buffered
+            });
+        let has_pending_work = self.pending_output_resume.is_some()
+            || self.wake_stall_probe.is_some()
+            || self.user_fade_task.is_some()
+            || self
+                .engine
+                .as_ref()
+                .is_ok_and(RodioEngine::has_pending_seek)
+            || buffering_in_foreground;
+        poll_interval_for_state(self.state.status, has_pending_work)
     }
 
     fn sync_discord(&mut self) {
@@ -1381,8 +1386,11 @@ impl PlaybackModel {
             }
             Ok(SeekOutcome::Deferred) if completion.is_some() => {
                 self.state.seek(position);
+                self.poll_wake.notify_one();
             }
-            Ok(SeekOutcome::Deferred) => {}
+            Ok(SeekOutcome::Deferred) => {
+                self.poll_wake.notify_one();
+            }
             Err(error) => crate::toast::push_global(
                 cx,
                 crate::toast::ToastKind::Error,

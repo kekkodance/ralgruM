@@ -39,6 +39,10 @@ fn idle_playback_backs_off_transport_poll_interval() {
     );
     assert_eq!(
         poll_interval_for_state(PlaybackStatus::Paused, false),
+        IDLE_POLL_INTERVAL
+    );
+    assert_eq!(
+        poll_interval_for_state(PlaybackStatus::Paused, true),
         ACTIVE_POLL_INTERVAL
     );
 }

@@ -18,6 +18,12 @@ impl PlaybackModel {
             }
             StandbyPhase::Idle => self.begin_standby(cx),
             StandbyPhase::Pending => {}
+            StandbyPhase::RateMismatch { queue_epoch } => {
+                if *queue_epoch != self.state.queue_epoch() {
+                    self.standby = StandbyPhase::Idle;
+                    self.begin_standby(cx);
+                }
+            }
         }
     }
 
@@ -128,6 +134,10 @@ impl PlaybackModel {
         let Ok(engine) = self.engine.as_mut() else {
             return;
         };
+        if !engine.supports_standby_sample_rate(prepared.sample_rate()) {
+            self.standby = StandbyPhase::RateMismatch { queue_epoch };
+            return;
+        }
         let probe = engine.sink_probe();
         engine.append_standby(prepared);
         self.standby = StandbyPhase::Armed(Box::new(ArmedStandby {

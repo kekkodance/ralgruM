@@ -815,3 +815,12 @@ fn standby_non_m4a_sources_keep_the_sink_seek() {
         "a WAV standby source seeks through the sink like before"
     );
 }
+
+#[test]
+fn linux_buffer_frames_scales_with_sample_rate() {
+    assert_eq!(linux_buffer_frames(44_100), 2_048);
+    assert_eq!(linux_buffer_frames(48_000), 2_048);
+    assert_eq!(linux_buffer_frames(88_200), 4_096);
+    assert_eq!(linux_buffer_frames(96_000), 4_096);
+    assert_eq!(linux_buffer_frames(192_000), 8_192);
+}

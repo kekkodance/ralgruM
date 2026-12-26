@@ -72,6 +72,10 @@ impl PreparedSource {
         self.duration
     }
 
+    pub(crate) fn sample_rate(&self) -> rodio::SampleRate {
+        self.source.sample_rate()
+    }
+
     pub(crate) fn into_parts(
         self,
     ) -> (
@@ -129,6 +133,12 @@ pub(crate) enum StandbyPhase {
     Idle,
     Pending,
     Armed(Box<ArmedStandby>),
+    /// The next track uses a different sample rate than the active Linux
+    /// stream, so seamless arming is skipped for this queue epoch to let the
+    /// normal track transition reopen the stream at the native rate.
+    RateMismatch {
+        queue_epoch: u64,
+    },
 }
 
 /// A standby is only prepared while playing without repeat one, when a next

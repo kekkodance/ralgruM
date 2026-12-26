@@ -39,6 +39,19 @@ pub(crate) type DecodedSource = Box<dyn Source + Send>;
 #[cfg(target_os = "linux")]
 const LINUX_PREFERRED_SAMPLE_RATE: u32 = 48_000;
 
+#[cfg(any(target_os = "linux", test))]
+const fn linux_buffer_frames(sample_rate_hz: u32) -> u32 {
+    // Keep each ALSA/PipeWire period near 43-46 ms across standard and Hi-Res
+    // sample rates.
+    if sample_rate_hz > 96_000 {
+        8_192
+    } else if sample_rate_hz > 48_000 {
+        4_096
+    } else {
+        2_048
+    }
+}
+
 fn channel_count(channels: u16) -> rodio::ChannelCount {
     rodio::ChannelCount::new(channels).expect("decoded audio always has at least one channel")
 }
@@ -322,11 +335,17 @@ impl RodioEngine {
     }
 
     #[cfg(target_os = "linux")]
-    fn ensure_stream_ready(&mut self) {
-        if self.stream.is_some() {
+    fn ensure_stream_ready(&mut self, preferred_rate: rodio::SampleRate) {
+        if let Some(stream) = self.stream.as_ref()
+            && stream.config().sample_rate() == preferred_rate
+        {
             return;
         }
-        match Self::open_output_stream(&self.output_target) {
+        if let Some(mut old) = self.stream.take() {
+            old.log_on_drop(false);
+            drop(old);
+        }
+        match Self::open_output_stream_for_rate(&self.output_target, preferred_rate) {
             Ok(stream) => self.stream = Some(stream),
             Err(error) if matches!(self.output_target, AudioOutputTarget::Device(_)) => {
                 diagnostics::event(
@@ -335,7 +354,10 @@ impl RodioEngine {
                         "the selected output could not be reopened, using the system default: {error}"
                     ),
                 );
-                if let Ok(stream) = Self::open_output_stream(&AudioOutputTarget::SystemDefault) {
+                if let Ok(stream) = Self::open_output_stream_for_rate(
+                    &AudioOutputTarget::SystemDefault,
+                    preferred_rate,
+                ) {
                     self.output_target = AudioOutputTarget::SystemDefault;
                     self.stream = Some(stream);
                 }
@@ -360,15 +382,35 @@ impl RodioEngine {
         }
     }
 
-    fn connect_new_sink(&mut self) -> Arc<Player> {
+    fn connect_new_sink(&mut self, preferred_rate: rodio::SampleRate) -> Arc<Player> {
         #[cfg(target_os = "linux")]
-        self.ensure_stream_ready();
+        self.ensure_stream_ready(preferred_rate);
+        #[cfg(not(target_os = "linux"))]
+        let _ = preferred_rate;
         if let Some(stream) = self.stream.as_ref() {
             Arc::new(Player::connect_new(stream.mixer()))
         } else {
             let (sink, _queue) = Player::new();
             Arc::new(sink)
         }
+    }
+
+    pub(crate) fn supports_standby_sample_rate(&self, rate: rodio::SampleRate) -> bool {
+        #[cfg(target_os = "linux")]
+        {
+            self.stream
+                .as_ref()
+                .is_none_or(|stream| stream.config().sample_rate() == rate)
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            let _ = rate;
+            true
+        }
+    }
+
+    pub(crate) fn has_pending_seek(&self) -> bool {
+        self.pending_progressive_reload.is_some() || self.pending_position.is_some()
     }
 
     /// Registers the process-global ASIO driver message listener exactly
@@ -388,6 +430,11 @@ impl RodioEngine {
     }
 
     fn open_output_stream(target: &AudioOutputTarget) -> Result<MixerDeviceSink, String> {
+        #[cfg(target_os = "linux")]
+        {
+            Self::open_output_stream_for_rate(target, sample_rate(LINUX_PREFERRED_SAMPLE_RATE))
+        }
+        #[cfg(not(target_os = "linux"))]
         match target {
             AudioOutputTarget::SystemDefault => Self::open_default_output_stream(),
             AudioOutputTarget::Device(name) => Self::open_device_output_stream(name),
@@ -395,49 +442,61 @@ impl RodioEngine {
         }
     }
 
+    #[cfg(target_os = "linux")]
+    fn open_output_stream_for_rate(
+        target: &AudioOutputTarget,
+        preferred_rate: rodio::SampleRate,
+    ) -> Result<MixerDeviceSink, String> {
+        match target {
+            AudioOutputTarget::SystemDefault => {
+                Self::open_default_output_stream_for_rate(preferred_rate)
+            }
+            AudioOutputTarget::Device(name) => Self::open_linux_sink_stream(name, preferred_rate),
+            AudioOutputTarget::AsioDriver(name) => Self::open_asio_output_stream(name),
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    fn open_default_output_stream_for_rate(
+        preferred_rate: rodio::SampleRate,
+    ) -> Result<MixerDeviceSink, String> {
+        // Match the track's native sample rate so rodio bypasses its scalar
+        // linear resampler and lets PipeWire handle native clock switching or
+        // SIMD sinc resampling.
+        DeviceSinkBuilder::from_default_device()
+            .and_then(|builder| {
+                builder
+                    .with_sample_rate(preferred_rate)
+                    .with_buffer_size(rodio::cpal::BufferSize::Fixed(linux_buffer_frames(
+                        preferred_rate.get(),
+                    )))
+                    .with_error_callback(log_output_stream_error)
+                    .open_sink_or_fallback()
+            })
+            .or_else(|_| DeviceSinkBuilder::open_default_sink())
+            .map_err(|_| "No usable audio output device was found".to_string())
+    }
+
+    #[cfg(not(target_os = "linux"))]
     fn open_default_output_stream() -> Result<MixerDeviceSink, String> {
-        #[cfg(target_os = "linux")]
-        {
-            // PipeWire runs at 48 kHz natively on SteamOS and most Linux
-            // desktops; requesting 48 kHz avoids continuous 44.1 -> 48 kHz
-            // resampling while still falling back if a device refuses it.
-            DeviceSinkBuilder::from_default_device()
-                .and_then(|builder| {
-                    builder
-                        .with_sample_rate(sample_rate(LINUX_PREFERRED_SAMPLE_RATE))
-                        .with_error_callback(log_output_stream_error)
-                        .open_sink_or_fallback()
-                })
-                .or_else(|_| DeviceSinkBuilder::open_default_sink())
-                .map_err(|_| "No usable audio output device was found".to_string())
-        }
-        #[cfg(not(target_os = "linux"))]
-        {
-            DeviceSinkBuilder::open_default_sink()
-                .map_err(|_| "No usable audio output device was found".to_string())
-        }
+        DeviceSinkBuilder::open_default_sink()
+            .map_err(|_| "No usable audio output device was found".to_string())
     }
 
     /// Opens the picker's device entry. Other platforms enumerate CPAL
     /// endpoints; Linux routes through the sound server, since its ALSA card
     /// PCMs are owned by PipeWire and cannot be opened directly.
+    #[cfg(not(target_os = "linux"))]
     fn open_device_output_stream(name: &str) -> Result<MixerDeviceSink, String> {
-        #[cfg(target_os = "linux")]
-        {
-            Self::open_linux_sink_stream(name)
-        }
-        #[cfg(not(target_os = "linux"))]
-        {
-            let device = find_output_device(name)
-                .ok_or_else(|| format!("The audio output device \"{name}\" is not available"))?;
-            DeviceSinkBuilder::from_device(device)
-                .and_then(|builder| {
-                    builder
-                        .with_error_callback(log_output_stream_error)
-                        .open_sink_or_fallback()
-                })
-                .map_err(|_| format!("The audio output device \"{name}\" could not be opened"))
-        }
+        let device = find_output_device(name)
+            .ok_or_else(|| format!("The audio output device \"{name}\" is not available"))?;
+        DeviceSinkBuilder::from_device(device)
+            .and_then(|builder| {
+                builder
+                    .with_error_callback(log_output_stream_error)
+                    .open_sink_or_fallback()
+            })
+            .map_err(|_| format!("The audio output device \"{name}\" could not be opened"))
     }
 
     /// Opens the PulseAudio ALSA bridge, then moves this process's new
@@ -446,7 +505,10 @@ impl RodioEngine {
     /// session manager owns the hardware PCMs; a direct card open would
     /// either fail or bypass the sink selection.
     #[cfg(target_os = "linux")]
-    fn open_linux_sink_stream(name: &str) -> Result<MixerDeviceSink, String> {
+    fn open_linux_sink_stream(
+        name: &str,
+        preferred_rate: rodio::SampleRate,
+    ) -> Result<MixerDeviceSink, String> {
         let sink = sink_for_label(name)
             .ok_or_else(|| format!("The audio output device \"{name}\" is not available"))?;
         let bridge = find_output_device(PULSE_BRIDGE_PCM).ok_or_else(|| {
@@ -455,7 +517,10 @@ impl RodioEngine {
         let stream = DeviceSinkBuilder::from_device(bridge)
             .and_then(|builder| {
                 builder
-                    .with_sample_rate(sample_rate(LINUX_PREFERRED_SAMPLE_RATE))
+                    .with_sample_rate(preferred_rate)
+                    .with_buffer_size(rodio::cpal::BufferSize::Fixed(linux_buffer_frames(
+                        preferred_rate.get(),
+                    )))
                     .with_error_callback(log_output_stream_error)
                     .open_sink_or_fallback()
             })
@@ -586,7 +651,20 @@ impl RodioEngine {
         target: AudioOutputTarget,
         reload: Option<OutputReloadSpec>,
     ) -> Result<PreparedOutputSwitch, String> {
-        let (stream, target) = match Self::open_output_stream(&target) {
+        let position = reload.as_ref().map_or(Duration::ZERO, |spec| spec.position);
+        let source = Self::decode_output_reload(reload);
+        #[cfg(target_os = "linux")]
+        let preferred_rate = source.as_ref().map_or_else(
+            || sample_rate(LINUX_PREFERRED_SAMPLE_RATE),
+            |decoded| decoded.sample_rate(),
+        );
+        #[cfg(target_os = "linux")]
+        let open_stream = |requested: &AudioOutputTarget| {
+            Self::open_output_stream_for_rate(requested, preferred_rate)
+        };
+        #[cfg(not(target_os = "linux"))]
+        let open_stream = Self::open_output_stream;
+        let (stream, target) = match open_stream(&target) {
             Ok(stream) => (stream, target),
             Err(error) if matches!(target, AudioOutputTarget::Device(_)) => {
                 diagnostics::event(
@@ -596,14 +674,12 @@ impl RodioEngine {
                     ),
                 );
                 (
-                    Self::open_output_stream(&AudioOutputTarget::SystemDefault)?,
+                    open_stream(&AudioOutputTarget::SystemDefault)?,
                     AudioOutputTarget::SystemDefault,
                 )
             }
             Err(error) => return Err(error),
         };
-        let position = reload.as_ref().map_or(Duration::ZERO, |spec| spec.position);
-        let source = Self::decode_output_reload(reload);
         Ok(PreparedOutputSwitch {
             stream,
             source,
@@ -899,7 +975,7 @@ impl RodioEngine {
         if self.stream_slept_through {
             self.retired_sinks.push(self.sink.clone());
         }
-        let sink = self.connect_new_sink();
+        let sink = self.connect_new_sink(source.sample_rate());
         sink.set_volume(volume);
         sink.append(self.wrap_source(source));
         if should_pause {
@@ -1483,7 +1559,8 @@ impl AudioEngine for RodioEngine {
             // drains it on the slept-through driver's callback thread.
             self.retired_sinks.push(self.sink.clone());
         }
-        self.sink = self.connect_new_sink();
+        let source_rate = prepared.sample_rate();
+        self.sink = self.connect_new_sink(source_rate);
         self.sink.set_volume(volume);
         self.transport_gain.reset(1.0);
         crate::plugins::minimeters::tap::set_volume(volume);

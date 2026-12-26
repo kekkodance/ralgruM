@@ -98,10 +98,12 @@ impl RampedGain {
         }
     }
 
-    fn advance(&self, step: f32) -> f32 {
-        let mut snapshot = self.state.load(Ordering::Acquire);
+    fn advance_from(&self, mut snapshot: u64, step: f32) -> f32 {
         loop {
             let (current, target) = unpack_state(snapshot);
+            if current == target {
+                return current;
+            }
             let next = approach(current, target, step);
             let replacement = pack_state(next, target);
             match self.state.compare_exchange_weak(
@@ -133,6 +135,11 @@ where
 
     fn next(&mut self) -> Option<Self::Item> {
         let sample = self.inner.next()?;
+        let snapshot = self.gain.state.load(Ordering::Acquire);
+        let (current, target) = unpack_state(snapshot);
+        if current == target {
+            return Some(sample * current);
+        }
         let duration_micros = self.gain.duration_micros.load(Ordering::Acquire);
         if duration_micros != self.duration_micros {
             self.duration_micros = duration_micros;
@@ -141,7 +148,7 @@ where
                 Duration::from_micros(duration_micros),
             );
         }
-        let gain = self.gain.advance(self.step);
+        let gain = self.gain.advance_from(snapshot, self.step);
         Some(sample * gain)
     }
 }
@@ -402,5 +409,20 @@ mod tests {
         assert!(values.iter().all(|value| value.is_finite()));
         assert!(values.iter().all(|value| (0.0..=1.0).contains(value)));
         assert_eq!(gain.target(), 0.0);
+    }
+
+    #[test]
+    fn settled_gain_passes_through_and_resumes_ramping_on_new_target() {
+        let gain = Arc::new(RampedGain::new(0.5));
+        let mut source = RampedGain::wrap(&gain, samples_buffer(1, 1_000, vec![0.8; 10]));
+
+        let steady: Vec<f32> = source.by_ref().take(4).collect();
+        assert!(steady.iter().all(|value| (*value - 0.4).abs() < 1e-6));
+        assert!(gain.is_at_target(0.5));
+
+        gain.set_target(1.0);
+        let ramped = source.next().unwrap();
+        assert!(ramped > 0.4);
+        assert!(gain.current() > 0.5);
     }
 }

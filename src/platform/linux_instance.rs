@@ -103,9 +103,12 @@ fn prepare_with_address(raw: Option<String>, address: SocketAddr) -> BrowserLink
     // A secondary with an unparseable link still restores the running window,
     // mirroring the Windows path where a queued link that fails validation
     // degrades into a plain restore request.
-    let payload = match raw {
-        Some(raw) if parse_ralgrum_url(&raw).is_some() => Payload::Link(raw),
-        _ => Payload::Restore,
+    let (initial_entity, payload) = match raw {
+        Some(raw) => match parse_ralgrum_url(&raw) {
+            Some(entity) => (Some(entity), Payload::Link(raw)),
+            None => (None, Payload::Restore),
+        },
+        None => (None, Payload::Restore),
     };
 
     // Try the owner first. ECONNREFUSED means no process is bound yet, so
@@ -154,10 +157,13 @@ fn prepare_with_address(raw: Option<String>, address: SocketAddr) -> BrowserLink
         }
     };
 
-    // Links queued by earlier launches (for example a browser click that
-    // started the app, or a queued link written by an older build) must be
-    // consumed before the first accept, exactly like the Windows owner.
-    let initial = drain_pending_links();
+    // Links queued by earlier launches (for example a queued link written by
+    // an older build) plus the link passed on this cold-start command line
+    // must be consumed before the first accept, matching the Windows owner.
+    let mut initial = drain_pending_links();
+    if let Some(entity) = initial_entity {
+        initial.push(entity);
+    }
     let (sender, events) = unbounded::<BrowserLinkEvent>();
     if !start_listener(listener, sender) {
         diagnostics::event(
@@ -393,6 +399,27 @@ mod tests {
             Some(BrowserLinkEvent::Restore)
         ));
 
+        drop(events);
+        drop(owner);
+        let _ = UnixStream::connect_addr(&address);
+        let _ = std::fs::remove_dir_all(&directory);
+    }
+
+    #[test]
+    fn owner_cold_start_keeps_initial_browser_link() {
+        let directory = std::env::temp_dir()
+            .join(format!("ralgrum-instance-test-{}", std::process::id()))
+            .join(uuid::Uuid::new_v4().simple().to_string());
+        std::fs::create_dir_all(&directory).unwrap();
+        let address = SocketAddr::from_pathname(directory.join("socket")).unwrap();
+
+        let link = "ralgrum://open?provider=deezer&type=track&id=42&url=https%3A%2F%2Fwww.deezer.com%2Ftrack%2F42";
+        let mut owner = prepare_with_address(Some(link.to_owned()), address.clone());
+        assert!(matches!(owner, BrowserLinkLaunch::Owner { .. }));
+        let initial = owner.take_initial();
+        assert_eq!(initial.last().map(|entity| entity.id.as_str()), Some("42"));
+
+        let events = owner.take_events().expect("owner listener");
         drop(events);
         drop(owner);
         let _ = UnixStream::connect_addr(&address);
