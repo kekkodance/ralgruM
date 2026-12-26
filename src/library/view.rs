@@ -549,6 +549,15 @@ impl LibraryView {
         }
     }
 
+    pub(crate) fn shared_clients(
+        &self,
+    ) -> (
+        Result<LibraryClient, String>,
+        Result<SoundCloudLibraryClient, String>,
+    ) {
+        (self.client.clone(), self.soundcloud_client.clone())
+    }
+
     pub(super) fn seed_loaded_root_favorites(
         &mut self,
         service: Service,

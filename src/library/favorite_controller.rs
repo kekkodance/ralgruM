@@ -21,18 +21,35 @@ pub(crate) struct FavoriteController {
 }
 
 impl FavoriteController {
+    #[cfg(test)]
     pub(crate) fn new(
         account: Entity<AccountState>,
         favorites: Entity<super::favorite_state::FavoriteState>,
         runtime: Arc<Runtime>,
+    ) -> Self {
+        Self::with_clients(
+            account,
+            favorites,
+            runtime,
+            super::client::LibraryClient::new(),
+            super::soundcloud_client::SoundCloudLibraryClient::new(),
+        )
+    }
+
+    pub(crate) fn with_clients(
+        account: Entity<AccountState>,
+        favorites: Entity<super::favorite_state::FavoriteState>,
+        runtime: Arc<Runtime>,
+        client: Result<super::client::LibraryClient, String>,
+        soundcloud_client: Result<super::soundcloud_client::SoundCloudLibraryClient, String>,
     ) -> Self {
         Self {
             account,
             favorites,
             runtime,
             library: None,
-            client: super::client::LibraryClient::new(),
-            soundcloud_client: super::soundcloud_client::SoundCloudLibraryClient::new(),
+            client,
+            soundcloud_client,
         }
     }
 

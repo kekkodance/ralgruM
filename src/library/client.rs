@@ -8,8 +8,8 @@ use super::{
 };
 use crate::search::DeezerArl;
 use crate::search::{
-    Card as SearchCard, DEEZER_USER_AGENT, DetailPage, DetailRoute, ResultType, SearchClient,
-    Track as SearchTrack, merge_cookie_parts,
+    Card as SearchCard, DetailPage, DetailRoute, ResultType, SearchClient, Track as SearchTrack,
+    merge_cookie_parts,
 };
 use crate::smart_mix_title::{CANONICAL_SMART_MIX_TITLE, specific_smart_mix_title};
 use reqwest::{Client, Response, Url, header};
@@ -288,21 +288,13 @@ impl LibraryClient {
     }
 
     pub(crate) fn new() -> Result<Self, String> {
-        Client::builder()
-            .https_only(true)
-            .connect_timeout(Duration::from_secs(10))
-            .timeout(Duration::from_secs(20))
-            .user_agent(DEEZER_USER_AGENT)
-            .build()
-            .map(|client| {
-                let search_client = Ok(SearchClient::with_http_client(client.clone()));
-                Self {
-                    client,
-                    search_client,
-                    bootstrap_cache: Arc::new(BootstrapCache::default()),
-                }
-            })
-            .map_err(|_| "Library client could not be created".into())
+        let client = crate::app::http_client::shared_browser_https_client();
+        let search_client = Ok(SearchClient::with_http_client(client.clone()));
+        Ok(Self {
+            client,
+            search_client,
+            bootstrap_cache: Arc::new(BootstrapCache::default()),
+        })
     }
     pub(crate) async fn load(
         &self,

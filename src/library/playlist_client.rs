@@ -2,13 +2,13 @@ use base64::{Engine as _, engine::general_purpose::STANDARD};
 use std::{
     collections::HashSet,
     sync::atomic::{AtomicU64, Ordering},
-    time::{Duration, SystemTime, UNIX_EPOCH},
+    time::{SystemTime, UNIX_EPOCH},
 };
 
 use reqwest::{Client, Response, header};
 use serde_json::{Value, json};
 
-use crate::search::{DEEZER_USER_AGENT, DeezerArl, merge_cookie_parts};
+use crate::search::{DeezerArl, merge_cookie_parts};
 
 use super::client::DEEZER_SESSION_EXPIRED;
 use super::playlist_limits::{DEEZER_DESCRIPTION_MAX_CHARS, DEEZER_TITLE_MAX_CHARS};
@@ -146,14 +146,9 @@ pub(super) struct Session {
 
 impl PlaylistClient {
     pub(crate) fn new() -> Result<Self, String> {
-        Client::builder()
-            .https_only(true)
-            .connect_timeout(Duration::from_secs(10))
-            .timeout(Duration::from_secs(20))
-            .user_agent(DEEZER_USER_AGENT)
-            .build()
-            .map(|client| Self { client })
-            .map_err(|_| "Deezer playlist client could not be created".into())
+        Ok(Self {
+            client: crate::app::http_client::shared_browser_https_client(),
+        })
     }
 
     pub(crate) async fn catalog(

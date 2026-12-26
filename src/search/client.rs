@@ -8,7 +8,7 @@ use reqwest::{Client, Response, Url, header};
 use serde_json::{Value, json};
 
 use super::{
-    credential::{DEEZER_USER_AGENT, DeezerArl, SoundCloudToken, merge_cookie_parts},
+    credential::{DeezerArl, SoundCloudToken, merge_cookie_parts},
     models::{Provider, ProviderError, RawResult, ResultType, SearchRequest},
 };
 
@@ -53,15 +53,9 @@ struct CachedDeezerSession {
 
 impl SearchClient {
     pub(crate) fn new() -> Result<Self, ProviderError> {
-        Client::builder()
-            .https_only(true)
-            .connect_timeout(Duration::from_secs(10))
-            .timeout(Duration::from_secs(20))
-            .pool_max_idle_per_host(4)
-            .user_agent(DEEZER_USER_AGENT)
-            .build()
-            .map(Self::with_http_client)
-            .map_err(|_| ProviderError::new("Search client could not be created"))
+        Ok(Self::with_http_client(
+            crate::app::http_client::shared_browser_https_client(),
+        ))
     }
 
     pub(crate) fn with_http_client(client: Client) -> Self {

@@ -338,11 +338,7 @@ impl SettingsView {
             pending_runtime_save: None,
             account,
             runtime,
-            http_client: reqwest::Client::builder()
-                .connect_timeout(Duration::from_secs(10))
-                .timeout(Duration::from_secs(30))
-                .build()
-                .expect("settings HTTP client configuration should be valid"),
+            http_client: crate::app::http_client::shared_client(),
             username,
             password,
             deezer_arl: cx.new(|cx| {

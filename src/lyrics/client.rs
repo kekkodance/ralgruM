@@ -1,5 +1,4 @@
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
 use std::{collections::HashMap, future::Future};
 
 use super::core::{
@@ -40,12 +39,7 @@ pub(super) struct GeniusReferent {
 impl LyricsClient {
     pub(super) fn new() -> Self {
         Self {
-            http: Client::builder()
-                .https_only(true)
-                .timeout(Duration::from_secs(20))
-                .user_agent("ralgrum-gpui")
-                .build()
-                .expect("lyrics client"),
+            http: crate::app::http_client::shared_https_client(),
             musixmatch_token: Arc::new(Mutex::new(None)),
         }
     }

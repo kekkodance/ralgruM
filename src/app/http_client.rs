@@ -8,6 +8,8 @@ use gpui::http_client::{AsyncBody, HttpClient, Inner, Request, Response, Url, ht
 use reqwest::Client;
 
 const DEFAULT_CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+const DEFAULT_REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
+const BROWSER_REQUEST_TIMEOUT: Duration = Duration::from_secs(20);
 const GPUI_USER_AGENT: &str = "ralgrum-gpui";
 
 /// Shared stateless HTTP/HTTPS client used across subsystems that do not need
@@ -19,8 +21,42 @@ pub(crate) fn shared_client() -> Client {
         .get_or_init(|| {
             Client::builder()
                 .connect_timeout(DEFAULT_CONNECT_TIMEOUT)
+                .timeout(DEFAULT_REQUEST_TIMEOUT)
                 .build()
                 .expect("failed to build shared HTTP client")
+        })
+        .clone()
+}
+
+/// Shared stateless HTTPS-only client for API and stream callers that enforce TLS.
+pub(crate) fn shared_https_client() -> Client {
+    static CLIENT: OnceLock<Client> = OnceLock::new();
+    CLIENT
+        .get_or_init(|| {
+            Client::builder()
+                .https_only(true)
+                .connect_timeout(DEFAULT_CONNECT_TIMEOUT)
+                .timeout(DEFAULT_REQUEST_TIMEOUT)
+                .build()
+                .expect("failed to build shared HTTPS client")
+        })
+        .clone()
+}
+
+/// Shared stateless HTTPS-only client configured with the browser user agent
+/// used by Deezer and SoundCloud web API callers.
+pub(crate) fn shared_browser_https_client() -> Client {
+    static CLIENT: OnceLock<Client> = OnceLock::new();
+    CLIENT
+        .get_or_init(|| {
+            Client::builder()
+                .https_only(true)
+                .connect_timeout(DEFAULT_CONNECT_TIMEOUT)
+                .timeout(BROWSER_REQUEST_TIMEOUT)
+                .pool_max_idle_per_host(4)
+                .user_agent(crate::search::DEEZER_USER_AGENT)
+                .build()
+                .expect("failed to build shared browser HTTPS client")
         })
         .clone()
 }

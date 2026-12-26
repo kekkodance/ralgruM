@@ -1,7 +1,7 @@
 use std::{
     collections::HashSet,
     io::Cursor,
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, OnceLock},
     time::Duration,
 };
 
@@ -23,7 +23,6 @@ use crate::search::{
 
 const API: &str = "https://api-v2.soundcloud.com";
 const MOBILE_API: &str = "https://api-mobile.soundcloud.com";
-const USER_AGENT: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.0.0 Safari/537.36";
 const MOBILE_USER_AGENT: &str = "ktor-client";
 const MOBILE_ACCEPT_ENCODING: &str = "gzip,deflate,identity";
 const PLAYLIST_ACCEPT_ENCODING: &str = "gzip, deflate, identity, br";
@@ -44,35 +43,47 @@ pub(crate) struct SoundCloudLibraryClient {
     mobile_cookie_source: Arc<Mutex<Option<String>>>,
 }
 
+fn shared_playlist_client() -> Client {
+    static CLIENT: OnceLock<Client> = OnceLock::new();
+    CLIENT
+        .get_or_init(|| {
+            let mut playlist_headers = soundcloud_mobile_headers();
+            playlist_headers.insert(
+                header::ACCEPT_ENCODING,
+                header::HeaderValue::from_static(PLAYLIST_ACCEPT_ENCODING),
+            );
+            Client::builder()
+                .https_only(true)
+                .connect_timeout(Duration::from_secs(10))
+                .timeout(Duration::from_secs(20))
+                .default_headers(playlist_headers)
+                .build()
+                .expect("failed to build SoundCloud playlist client")
+        })
+        .clone()
+}
+
+fn shared_station_client() -> Client {
+    static CLIENT: OnceLock<Client> = OnceLock::new();
+    CLIENT
+        .get_or_init(|| {
+            Client::builder()
+                .https_only(true)
+                .connect_timeout(Duration::from_secs(10))
+                .timeout(Duration::from_secs(20))
+                .default_headers(soundcloud_mobile_headers())
+                .build()
+                .expect("failed to build SoundCloud station client")
+        })
+        .clone()
+}
+
 impl SoundCloudLibraryClient {
     pub(crate) fn new() -> Result<Self, String> {
-        let client = Client::builder()
-            .https_only(true)
-            .connect_timeout(Duration::from_secs(10))
-            .timeout(Duration::from_secs(20))
-            .user_agent(USER_AGENT)
-            .build()
-            .map_err(|_| "Library client could not be created".to_string())?;
+        let client = crate::app::http_client::shared_browser_https_client();
         let mobile_cookies = Arc::new(Jar::default());
-        let mut playlist_headers = soundcloud_mobile_headers();
-        playlist_headers.insert(
-            header::ACCEPT_ENCODING,
-            header::HeaderValue::from_static(PLAYLIST_ACCEPT_ENCODING),
-        );
-        let playlist_client = Client::builder()
-            .https_only(true)
-            .connect_timeout(Duration::from_secs(10))
-            .timeout(Duration::from_secs(20))
-            .default_headers(playlist_headers)
-            .build()
-            .map_err(|_| "Playlist client could not be created".to_string())?;
-        let station_client = Client::builder()
-            .https_only(true)
-            .connect_timeout(Duration::from_secs(10))
-            .timeout(Duration::from_secs(20))
-            .default_headers(soundcloud_mobile_headers())
-            .build()
-            .map_err(|_| "Station client could not be created".to_string())?;
+        let playlist_client = shared_playlist_client();
+        let station_client = shared_station_client();
         let mobile_client = Client::builder()
             .https_only(true)
             .connect_timeout(Duration::from_secs(10))
@@ -82,8 +93,8 @@ impl SoundCloudLibraryClient {
             .build()
             .map_err(|_| "Favorite client could not be created".to_string())?;
         Ok(Self {
+            search_client: Ok(SearchClient::with_http_client(client.clone())),
             client,
-            search_client: SearchClient::new().map_err(|error| error.message),
             playlist_client,
             station_client,
             mobile_client,

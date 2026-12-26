@@ -812,8 +812,6 @@ impl RalgrumApp {
                 .with_settings(settings.clone())
         });
         subscribe_download_notices(&downloads, cx);
-        let favorite_controller = cx
-            .new(|_| FavoriteController::new(account.clone(), favorites.clone(), runtime.clone()));
         let progress = playback.read(cx).progress.clone();
         let lyrics = cx.new(|cx| LyricsPanel::new(playback.clone(), progress, runtime.clone(), cx));
         lyrics.update(cx, |lyrics, cx| {
@@ -832,8 +830,17 @@ impl RalgrumApp {
                 cx,
             )
         });
-        favorite_controller.update(cx, |controller, _| {
+        let (library_client, soundcloud_client) = library.read(cx).shared_clients();
+        let favorite_controller = cx.new(|_| {
+            let mut controller = FavoriteController::with_clients(
+                account.clone(),
+                favorites.clone(),
+                runtime.clone(),
+                library_client,
+                soundcloud_client,
+            );
             controller.set_library(library.downgrade());
+            controller
         });
         let playback_view = cx.new(|cx| {
             PlaybackView::new(

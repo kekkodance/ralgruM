@@ -456,24 +456,19 @@ impl StreamResolver {
     }
 
     pub(crate) fn new_with_limiter(limiter: ResolveLimiter) -> Result<Self, String> {
-        Client::builder()
-            .connect_timeout(Duration::from_secs(12))
-            .timeout(Duration::from_secs(30))
-            .https_only(true)
-            .build()
-            .map(|client| Self {
-                media_backend: MediaBackend::new(client.clone()),
-                client,
-                cache: None,
-                limiter,
-                resolved_source_cache: ResolvedSourceCache::new(),
-                source_resolve_flights: SourceResolveFlights::new(),
-                klickaud_failures: std::sync::Arc::new(std::sync::Mutex::default()),
-                klickaud_sources: std::sync::Arc::new(std::sync::Mutex::default()),
-                #[cfg(test)]
-                backend_resolve_override: None,
-            })
-            .map_err(|_| "The playback network client could not be initialized".into())
+        let client = crate::app::http_client::shared_https_client();
+        Ok(Self {
+            media_backend: MediaBackend::new(client.clone()),
+            client,
+            cache: None,
+            limiter,
+            resolved_source_cache: ResolvedSourceCache::new(),
+            source_resolve_flights: SourceResolveFlights::new(),
+            klickaud_failures: std::sync::Arc::new(std::sync::Mutex::default()),
+            klickaud_sources: std::sync::Arc::new(std::sync::Mutex::default()),
+            #[cfg(test)]
+            backend_resolve_override: None,
+        })
     }
 
     pub(crate) fn with_cache(mut self, cache: AudioCache) -> Self {

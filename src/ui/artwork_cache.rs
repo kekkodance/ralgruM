@@ -98,12 +98,7 @@ impl ArtworkCache {
     /// registering it globally.
     fn new_entity_unregistered(runtime: Arc<Runtime>, cx: &mut App) -> Entity<Self> {
         let cache_dir = crate::paths::cache_dir().join(ARTWORK_CACHE_DIR);
-        let client = Client::builder()
-            .user_agent("ralgrum-gpui-artwork")
-            .connect_timeout(Duration::from_secs(10))
-            .timeout(Duration::from_secs(30))
-            .build()
-            .expect("failed to create artwork HTTP client");
+        let client = crate::app::http_client::shared_client();
         let cache = cx.new(|_| Self::new(cache_dir, runtime, client));
         cx.observe_release(&cache, |cache, cx| cache.release(cx))
             .detach();
@@ -437,6 +432,7 @@ async fn download_artwork(
             .map_err(|_| "artwork download gate closed".to_owned())?;
         let response = client
             .get(&url)
+            .header(reqwest::header::USER_AGENT, "ralgrum-gpui-artwork")
             .send()
             .await
             .map_err(|error| error.to_string())?;

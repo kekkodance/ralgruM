@@ -463,13 +463,11 @@ async fn fetch_soundcloud_track_info(
     let authorization = token
         .authorization_header()
         .map_err(|_| "soundcloud-credential")?;
-    let http = reqwest::Client::builder()
-        .timeout(Duration::from_secs(FETCH_TIMEOUT_SECS))
-        .user_agent(SOUNDCLOUD_USER_AGENT)
-        .build()
-        .map_err(|_| "http-client")?;
+    let http = crate::app::http_client::shared_https_client();
     let response = http
         .get(format!("{SOUNDCLOUD_API}/tracks/{track_id}"))
+        .timeout(Duration::from_secs(FETCH_TIMEOUT_SECS))
+        .header(header::USER_AGENT, SOUNDCLOUD_USER_AGENT)
         .header(header::AUTHORIZATION, authorization)
         .header(header::ACCEPT, "*/*")
         .header(header::ACCEPT_ENCODING, SOUNDCLOUD_ACCEPT_ENCODING)
@@ -490,12 +488,10 @@ async fn fetch_deezer_track_info(
     track_id: &str,
     deezer_arl: Option<DeezerArl>,
 ) -> Result<TrackInfo, &'static str> {
-    let http = reqwest::Client::builder()
-        .timeout(Duration::from_secs(FETCH_TIMEOUT_SECS))
-        .build()
-        .map_err(|_| "http-client")?;
+    let http = crate::app::http_client::shared_https_client();
     let track_response = http
         .get(format!("{REST_BASE}/track/{track_id}"))
+        .timeout(Duration::from_secs(FETCH_TIMEOUT_SECS))
         .send()
         .await
         .map_err(|_| "rest-track")?;
@@ -508,6 +504,7 @@ async fn fetch_deezer_track_info(
     let album_id = id_string(track.pointer("/album/id")).ok_or("missing-album-id")?;
     let album_response = http
         .get(format!("{REST_BASE}/album/{album_id}"))
+        .timeout(Duration::from_secs(FETCH_TIMEOUT_SECS))
         .send()
         .await
         .map_err(|_| "rest-album")?;
