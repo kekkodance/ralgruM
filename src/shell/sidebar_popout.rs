@@ -68,6 +68,7 @@ pub(super) fn open_or_focus_popout(
     let playback = playback.clone();
     let closed_playback = playback.clone();
     let lyrics = lyrics.clone();
+    let queue = queue.clone();
     let opened = cx.open_window(
         WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
@@ -84,16 +85,15 @@ pub(super) fn open_or_focus_popout(
             show: true,
             is_resizable: true,
             is_minimizable: false,
-            is_maximizable: false,
             // Animations in the popout must run at the monitor rate even
             // while the main window holds focus.
             inactive_frame_interval: Some(Duration::ZERO),
             window_min_size: Some(size(px(POPOUT_MIN_WIDTH), px(POPOUT_MIN_HEIGHT))),
             ..Default::default()
         },
-        move |window, cx| build_root(&playback, &lyrics, queue, window, cx),
+        move |window, cx| build_root(&playback, &lyrics, &queue, window, cx),
     );
-    match opened {
+    cx.spawn(async move |cx| match opened.await {
         Ok(handle) => {
             if let Ok(mut slot) = POPOUT_WINDOW.lock() {
                 *slot = Some(handle);
@@ -104,32 +104,34 @@ pub(super) fn open_or_focus_popout(
             // to docked headers instead of dragging the main window.
             let window_id = handle.window_id();
             let playback = closed_playback.clone();
-            cx.on_window_closed(move |cx, closed_id| {
-                if closed_id != window_id {
-                    return;
-                }
-                let still_current = POPOUT_WINDOW
-                    .lock()
-                    .map(|slot| {
-                        slot.as_ref()
-                            .is_some_and(|handle| handle.window_id() == window_id)
-                    })
-                    .unwrap_or(false);
-                if still_current {
-                    if let Ok(mut slot) = POPOUT_WINDOW.lock() {
-                        *slot = None;
+            cx.update(|cx| {
+                cx.on_window_closed(move |cx, closed_id| {
+                    if closed_id != window_id {
+                        return;
                     }
-                    crate::diagnostics::event(
-                        "WARN",
-                        "sidebar popout window closed outside the dock path",
-                    );
-                    playback.update(cx, |playback, cx| {
-                        playback.state.close_sidebar();
-                        cx.notify();
-                    });
-                }
-            })
-            .detach();
+                    let still_current = POPOUT_WINDOW
+                        .lock()
+                        .map(|slot| {
+                            slot.as_ref()
+                                .is_some_and(|handle| handle.window_id() == window_id)
+                        })
+                        .unwrap_or(false);
+                    if still_current {
+                        if let Ok(mut slot) = POPOUT_WINDOW.lock() {
+                            *slot = None;
+                        }
+                        crate::diagnostics::event(
+                            "WARN",
+                            "sidebar popout window closed outside the dock path",
+                        );
+                        playback.update(cx, |playback, cx| {
+                            playback.state.close_sidebar();
+                            cx.notify();
+                        });
+                    }
+                })
+                .detach();
+            });
         }
         Err(error) => {
             crate::diagnostics::event(
@@ -137,7 +139,8 @@ pub(super) fn open_or_focus_popout(
                 format!("sidebar popout could not be opened: {error}"),
             );
         }
-    }
+    })
+    .detach();
 }
 
 /// Closes the detached sidebar window when one exists. The caller decides
@@ -167,7 +170,9 @@ fn build_root(
 ) -> gpui::Entity<gpui_component::Root> {
     #[cfg(windows)]
     if let Some(raw) = crate::media_control::window_handle(window) {
-        crate::windows_chrome::apply_app_window_chrome(windows::Win32::Foundation::HWND(raw as _));
+        let hwnd = windows::Win32::Foundation::HWND(raw as _);
+        crate::windows_chrome::apply_app_window_chrome(hwnd);
+        crate::windows_chrome::disable_maximize_box(hwnd);
     }
     #[cfg(target_os = "linux")]
     crate::platform::linux_window::apply_window_icon(window, cx);

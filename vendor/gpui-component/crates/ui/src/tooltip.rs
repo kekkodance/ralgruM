@@ -341,14 +341,6 @@ impl Element for TooltipOverlayPositioner {
     }
 }
 
-impl IntoElement for TooltipOverlayPositioner {
-    type Element = Self;
-
-    fn into_element(self) -> Self::Element {
-        self
-    }
-}
-
 /// Content for a managed tooltip.
 #[derive(Clone)]
 pub(crate) struct TooltipContent {

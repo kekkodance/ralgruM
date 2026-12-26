@@ -472,7 +472,7 @@ impl Render for ScrollOwnerProbe {
             .w_full()
             .flex()
             .flex_col()
-            .children((0..20).map(|_| div().h(px(50.)).flex_none()))
+            .children((0..40).map(|_| div().h(px(50.)).flex_none()))
             .into_any_element();
         div().size_full().flex().child(library_content_scroll(
             content,

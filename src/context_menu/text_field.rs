@@ -256,21 +256,18 @@ mod tests {
         options: TextFieldMenuOptions,
     ) -> (gpui::WindowHandle<gpui_component::Root>, Entity<InputState>) {
         let mut input = None;
-        let window = cx.update(|cx| {
-            cx.open_window(Default::default(), |window, cx| {
-                cx.set_global(gpui_component::Theme::default());
-                gpui_component::init(cx);
-                crate::context_menu::init(cx);
+        let window = cx.add_window(|window, cx| {
+            cx.set_global(gpui_component::Theme::default());
+            gpui_component::init(cx);
+            crate::context_menu::init(cx);
 
-                let input_state = cx.new(|cx| InputState::new(window, cx));
-                input = Some(input_state.clone());
-                let view = cx.new(|_| TextFieldTestView {
-                    input: input_state,
-                    options,
-                });
-                cx.new(|cx| gpui_component::Root::new(view, window, cx))
-            })
-            .expect("test window")
+            let input_state = cx.new(|cx| InputState::new(window, cx));
+            input = Some(input_state.clone());
+            let view = cx.new(|_| TextFieldTestView {
+                input: input_state,
+                options,
+            });
+            gpui_component::Root::new(view, window, cx)
         });
         (window, input.expect("input state"))
     }

@@ -80,7 +80,7 @@ jobs:
           Copy-Item target\release\ralgruM.exe (Join-Path $stage 'ralgruM.exe')
           Copy-Item LICENSE (Join-Path $stage 'LICENSE')
           Copy-Item THIRD_PARTY_NOTICES (Join-Path $stage 'THIRD_PARTY_NOTICES')
-          Copy-Item vendor\gpui_windows\LICENSE-APACHE (Join-Path $stage 'LICENSE-APACHE-ZED')
+          Copy-Item licenses\LICENSE-APACHE-ZED (Join-Path $stage 'LICENSE-APACHE-ZED')
           Copy-Item vendor\gpui-component\LICENSE-APACHE (Join-Path $stage 'LICENSE-APACHE-GPUI-COMPONENT')
           Copy-Item vendor\gpui-component\crates\ui\LICENSE-APACHE (Join-Path $stage 'LICENSE-APACHE-GPUI-COMPONENT-UI')
           Copy-Item vendor\gpui-component\crates\macros\LICENSE-APACHE (Join-Path $stage 'LICENSE-APACHE-GPUI-COMPONENT-MACROS')

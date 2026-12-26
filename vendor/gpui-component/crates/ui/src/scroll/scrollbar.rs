@@ -5,7 +5,7 @@ use web_time::{Duration, Instant};
 use crate::{ActiveTheme, AxisExt};
 use gpui::{
     Anchor, App, Axis, Background, BorderStyle, Bounds, ContentMask, CursorStyle, Edges, Element,
-    ElementId, GlobalElementId, Hitbox, HitboxBehavior, Hsla, InspectorElementId, IntoElement,
+    ElementId, GlobalElementId, Hitbox, HitboxBehavior, Hsla, InspectorElementId,
     IsZero, LayoutId, ListState, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PaintQuad, Pixels,
     Point, Position, ScrollEvent, ScrollHandle, Size, Style, UniformListScrollHandle, Window, fill,
     point, px, relative, size,
@@ -465,14 +465,6 @@ impl Scrollbar {
     }
 }
 
-impl IntoElement for Scrollbar {
-    type Element = Self;
-
-    fn into_element(self) -> Self::Element {
-        self
-    }
-}
-
 #[doc(hidden)]
 pub struct PrepaintState {
     hitbox: Hitbox,
@@ -784,7 +776,7 @@ impl Element for Scrollbar {
 
                     window.set_cursor_style(CursorStyle::default(), &state.bar_hitbox);
 
-                    window.paint_layer(hitbox_bounds, |cx| {
+                    window.paint_layer(|cx| {
                         cx.paint_quad(fill(state.bounds, state.bg));
 
                         cx.paint_quad(PaintQuad {

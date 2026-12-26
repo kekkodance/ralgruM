@@ -654,7 +654,7 @@ try {
                 Destination = Join-Path $distDirectory 'THIRD_PARTY_NOTICES'
             }
             @{
-                Source      = Join-Path $projectRoot 'vendor\gpui_windows\LICENSE-APACHE'
+                Source      = Join-Path $projectRoot 'licenses\LICENSE-APACHE-ZED'
                 Destination = Join-Path $distDirectory 'LICENSE-APACHE-ZED'
             }
             @{

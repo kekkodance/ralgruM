@@ -743,7 +743,7 @@ impl RalgrumApp {
         // no zombie callback fires into dead hardware (the clicking), and
         // the wake path opens a genuinely fresh session.
         let shell = cx.entity().downgrade();
-        cx.on_system_suspend(move |cx| {
+        cx.on_system_sleep(move |cx| {
             if let Some(shell) = shell.upgrade() {
                 shell.update(cx, |this, cx| this.handle_system_suspend(cx));
             }

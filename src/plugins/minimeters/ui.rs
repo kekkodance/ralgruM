@@ -75,17 +75,22 @@ mod platform {
             },
             move |window, cx| build_editor(commands, window, cx),
         );
-        match opened {
+        cx.spawn(async move |cx| match opened.await {
             Ok(handle) => {
                 if let Ok(mut slot) = slot.lock() {
                     *slot = Some(handle);
                 }
             }
-            Err(error) => show_error(
-                cx,
-                format!("MiniMeters window could not be opened: {error}"),
-            ),
-        }
+            Err(error) => {
+                cx.update(|cx| {
+                    show_error(
+                        cx,
+                        format!("MiniMeters window could not be opened: {error}"),
+                    );
+                });
+            }
+        })
+        .detach();
     }
 
     pub(crate) fn close(cx: &mut App) {
@@ -529,17 +534,22 @@ mod platform {
             },
             move |window, cx| build_editor(commands, window, cx),
         );
-        match opened {
+        cx.spawn(async move |cx| match opened.await {
             Ok(handle) => {
                 if let Ok(mut slot) = slot.lock() {
                     *slot = Some(handle);
                 }
             }
-            Err(error) => show_error(
-                cx,
-                format!("MiniMeters window could not be opened: {error}"),
-            ),
-        }
+            Err(error) => {
+                cx.update(|cx| {
+                    show_error(
+                        cx,
+                        format!("MiniMeters window could not be opened: {error}"),
+                    );
+                });
+            }
+        })
+        .detach();
     }
 
     pub(crate) fn close(cx: &mut App) {

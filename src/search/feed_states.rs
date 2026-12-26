@@ -328,9 +328,7 @@ impl SearchView {
         // the rows measure. GPUI re-arms the measure pass on every width
         // change, re-measuring all rows at the new width within the same
         // prepaint, so the extent never collapses during a resize.
-        let state = ListState::new(item_count, ListAlignment::Top, overdraw)
-            .measure_all()
-            .width_independent_heights();
+        let state = ListState::new(item_count, ListAlignment::Top, overdraw).measure_all();
         let browser_scroll = BrowserScrollState::new();
         states.insert(
             identity.to_owned(),

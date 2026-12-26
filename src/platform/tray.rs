@@ -380,7 +380,7 @@ mod windows_impl {
         let popup = popup_bounds(physical_position, tray_rect, cx);
         let bounds = popup.bounds;
         let display_id = popup.display_id;
-        let Ok(menu_window) = cx.open_window(
+        let opened = cx.open_window(
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
                 titlebar: None,
@@ -421,17 +421,23 @@ mod windows_impl {
                 menu.update(cx, |menu, _| menu._subscriptions.push(subscription));
                 menu
             },
-        ) else {
-            crate::diagnostics::event("WARN", "system tray menu unavailable: popup failed");
-            return;
-        };
-        let menu_window: AnyWindowHandle = menu_window.into();
-        cx.global_mut::<TrayController>().menu_window = Some(menu_window);
-        // `WindowOptions::focus` and the entity focus handle do not reliably
-        // foreground a tray-launched popup on Windows. Explicit activation
-        // makes the initial WM_ACTIVATE(true) observable before an outside
-        // click can deliver WM_ACTIVATE(false).
-        let _ = menu_window.update(cx, |_, window, _| window.activate_window());
+        );
+        cx.spawn(async move |cx| {
+            let Ok(menu_window) = opened.await else {
+                crate::diagnostics::event("WARN", "system tray menu unavailable: popup failed");
+                return;
+            };
+            let menu_window: AnyWindowHandle = menu_window.into();
+            cx.update(|cx| {
+                cx.global_mut::<TrayController>().menu_window = Some(menu_window);
+                // `WindowOptions::focus` and the entity focus handle do not reliably
+                // foreground a tray-launched popup on Windows. Explicit activation
+                // makes the initial WM_ACTIVATE(true) observable before an outside
+                // click can deliver WM_ACTIVATE(false).
+                let _ = menu_window.update(cx, |_, window, _| window.activate_window());
+            });
+        })
+        .detach();
     }
 
     pub(super) fn restore_main_window(cx: &mut App) {

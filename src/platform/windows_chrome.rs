@@ -9,8 +9,11 @@ use windows::{
         },
         System::LibraryLoader::GetModuleHandleW,
         UI::WindowsAndMessaging::{
-            GetSystemMetrics, HICON, ICON_BIG, ICON_SMALL, IMAGE_ICON, LR_DEFAULTCOLOR, LR_SHARED,
-            LoadImageW, SM_CXICON, SM_CXSMICON, SM_CYICON, SM_CYSMICON, SendMessageW, WM_SETICON,
+            GWL_STYLE, GetSystemMetrics, GetWindowLongW, HICON, HWND_NOTOPMOST, HWND_TOPMOST,
+            ICON_BIG, ICON_SMALL, IMAGE_ICON, LR_DEFAULTCOLOR, LR_SHARED, LoadImageW, SM_CXICON,
+            SM_CXSMICON, SM_CYICON, SM_CYSMICON, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE,
+            SWP_NOSIZE, SWP_NOZORDER, SendMessageW, SetWindowLongW, SetWindowPos, WM_SETICON,
+            WS_MAXIMIZEBOX,
         },
     },
     core::PCWSTR,
@@ -24,6 +27,44 @@ const CAPTION_TEXT: u32 = 0xd4d4d8;
 pub(crate) fn apply_app_window_chrome(hwnd: HWND) {
     apply_app_window_icons(hwnd);
     apply_dark_caption(hwnd);
+}
+
+pub(crate) fn set_always_on_top(hwnd: HWND, always_on_top: bool) {
+    let insert_after = if always_on_top {
+        HWND_TOPMOST
+    } else {
+        HWND_NOTOPMOST
+    };
+    let _ = unsafe {
+        SetWindowPos(
+            hwnd,
+            Some(insert_after),
+            0,
+            0,
+            0,
+            0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+        )
+    };
+}
+
+pub(crate) fn disable_maximize_box(hwnd: HWND) {
+    unsafe {
+        let style = GetWindowLongW(hwnd, GWL_STYLE);
+        let updated = style & !(WS_MAXIMIZEBOX.0 as i32);
+        if updated != style {
+            SetWindowLongW(hwnd, GWL_STYLE, updated);
+            let _ = SetWindowPos(
+                hwnd,
+                None,
+                0,
+                0,
+                0,
+                0,
+                SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
+            );
+        }
+    }
 }
 
 fn apply_dark_caption(hwnd: HWND) {

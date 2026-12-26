@@ -42,7 +42,6 @@ use std::sync::Arc;
 use gpui::{App, TitlebarOptions, WindowOptions, prelude::*, px, size};
 use gpui_component::Root;
 use gpui_platform::application;
-use reqwest_client::ReqwestClient;
 use tokio::runtime::Builder;
 
 use assets::AppAssets;
@@ -181,9 +180,19 @@ fn main() {
         .into_iter()
         .collect::<Vec<_>>();
     eprintln!("ralgruM GPUI starting");
-    let http_client = Arc::new(
-        ReqwestClient::user_agent("ralgrum-gpui").expect("failed to create image HTTP client"),
+    let runtime = Arc::new(
+        Builder::new_multi_thread()
+            .worker_threads(std::cmp::min(
+                std::thread::available_parallelism()
+                    .map(|p| p.get())
+                    .unwrap_or(4),
+                4,
+            ))
+            .enable_all()
+            .build()
+            .expect("failed to start async runtime"),
     );
+    let http_client = app::http_client::GpuiReqwestClient::new(runtime.handle().clone());
     application()
         .with_assets(AppAssets)
         .with_http_client(http_client)
@@ -218,18 +227,6 @@ fn main() {
             context_menu::init(cx);
             theme::configure_component_theme(cx);
 
-            let runtime = Arc::new(
-                Builder::new_multi_thread()
-                    .worker_threads(std::cmp::min(
-                        std::thread::available_parallelism()
-                            .map(|p| p.get())
-                            .unwrap_or(4),
-                        4,
-                    ))
-                    .enable_all()
-                    .build()
-                    .expect("failed to start async runtime"),
-            );
             let displays = cx
                 .displays()
                 .into_iter()
@@ -242,7 +239,7 @@ fn main() {
                 .as_ref()
                 .and_then(window_state::WindowStateStore::saved);
             let bounds = window_state::startup_bounds(restore_window, saved_state, &displays, cx);
-            cx.open_window(
+            let opened = cx.open_window(
                 WindowOptions {
                     window_bounds: Some(bounds),
                     display_id: window_state::display_id_for(
@@ -328,8 +325,6 @@ fn main() {
                     tray::install(cx, window, view.downgrade());
                     #[cfg(target_os = "linux")]
                     platform::linux_window::apply_window_icon(window, cx);
-                    #[cfg(target_os = "linux")]
-                    platform::linux_power::install(cx, view.downgrade());
                     for entity in initial_browser_links.drain(..) {
                         view.update(cx, |app, cx| app.open_browser_link(entity, cx));
                     }
@@ -400,8 +395,11 @@ fn main() {
                     }
                     root
                 },
-            )
-            .unwrap();
+            );
+            cx.spawn(async move |_| {
+                opened.await.expect("failed to open main window");
+            })
+            .detach();
             cx.activate(true);
             diagnostics::event("INFO", "GPUI application activated");
             #[cfg(windows)]

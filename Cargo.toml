@@ -18,16 +18,14 @@ default = []
 live-soundcloud-tests = []
 
 [dependencies]
-# Cargo.lock pins the tested Zed commit; do not add a direct rev because it would split package identity.
-gpui = { git = "https://github.com/zed-industries/zed" }
+gpui = "0.3.0"
 # The wayland and x11 features compile GPUI's Linux display backends; without
-# them gpui_platform builds gpui_linux with no backend at all, and every
-# window opens headless (laid out but never shown on screen).
-gpui_platform = { git = "https://github.com/zed-industries/zed", features = [
+# them gpui_platform builds gpui_platform_linux with no backend at all, and
+# every window opens headless (laid out but never shown on screen).
+gpui_platform = { version = "0.3.0", features = [
     "wayland",
     "x11",
 ] }
-reqwest_client = { git = "https://github.com/zed-industries/zed" }
 gpui-component = { path = "vendor/gpui-component/crates/ui" }
 gpui-component-assets = { path = "vendor/gpui-component/crates/assets" }
 rust-embed = { version = "8.12.0", features = ["debug-embed", "include-exclude"] }
@@ -61,7 +59,7 @@ sha2 = "0.11"
 tempfile = "3.23.0"
 
 [dev-dependencies]
-gpui = { git = "https://github.com/zed-industries/zed", features = ["test-support"] }
+gpui = { version = "0.3.0", features = ["test-support"] }
 
 [build-dependencies]
 embed-resource = "3.0.11"
@@ -112,13 +110,6 @@ codegen-units = 1
 opt-level = 3
 strip = true
 
-[patch."https://github.com/zed-industries/zed"]
-# Vendored GPUI from Zed c18e71c, carrying local list measurement, suspend
-# observer, and window option changes forward from the previous vendor copy.
-gpui = { path = "vendor/gpui" }
-# Vendored Windows backend from the same Zed commit, retaining stale-atlas safety,
-# suspend/session forwarding, custom windows, and the existing direct native prompts.
-gpui_windows = { path = "vendor/gpui_windows" }
 [patch.crates-io]
 # Vendored cpal (0.16.0) with two fixes: every ASIO Device handle shares the
 # driver's stream slot, so reopening an ASIO output reuses the existing
@@ -135,10 +126,6 @@ cpal = { path = "vendor/cpal" }
 asio-sys = { path = "vendor/asio-sys" }
 
 [workspace]
-# The vendored gpui joins the workspace so `cargo test -p gpui --lib` can run
-# its list regression tests against the pinned lockfile. Plain cargo commands
-# stay scoped to the app itself. The other vendored crates keep their own
-# workspace roots (or no inheritance at all), so they must stay excluded.
-members = ["vendor/gpui"]
-default-members = ["."]
-exclude = ["vendor/gpui-component", "vendor/gpui_windows"]
+# Keep the vendored gpui-component workspace excluded so plain cargo commands
+# stay scoped to the app itself.
+exclude = ["vendor/gpui-component"]

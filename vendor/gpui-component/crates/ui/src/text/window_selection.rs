@@ -55,14 +55,6 @@ pub(crate) struct SelectionScopeMarker<E> {
     element: E,
 }
 
-impl<E: Element> IntoElement for SelectionScopeMarker<E> {
-    type Element = Self;
-
-    fn into_element(self) -> Self::Element {
-        self
-    }
-}
-
 impl<E: Element> Element for SelectionScopeMarker<E> {
     type RequestLayoutState = E::RequestLayoutState;
     type PrepaintState = E::PrepaintState;
@@ -731,14 +723,6 @@ impl Root {
 /// by them are excluded while presses on blank space (even inside a focusable
 /// container) still start a selection.
 pub(crate) struct TextSelectionController;
-
-impl IntoElement for TextSelectionController {
-    type Element = Self;
-
-    fn into_element(self) -> Self::Element {
-        self
-    }
-}
 
 impl Element for TextSelectionController {
     type RequestLayoutState = ();

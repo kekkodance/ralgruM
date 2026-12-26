@@ -81,8 +81,13 @@ impl Render for SidebarPopoutRoot {
             if !crate::platform::is_gamescope_session() {
                 crate::linux_window::set_always_on_top(always_on_top);
             }
-            #[cfg(not(target_os = "linux"))]
-            window.set_always_on_top(always_on_top);
+            #[cfg(windows)]
+            if let Some(raw) = crate::media_control::window_handle(window) {
+                crate::windows_chrome::set_always_on_top(
+                    windows::Win32::Foundation::HWND(raw as _),
+                    always_on_top,
+                );
+            }
             self.applied_always_on_top = always_on_top;
         }
         let view = self.current_view(cx);
