@@ -84,9 +84,10 @@ pub(crate) fn configure_startup() {
     let _ = tuning;
 }
 
-/// Returns free pages from glibc arenas to the OS when the window goes
-/// inactive. Rate-limited so rapid focus changes cannot thrash the allocator,
-/// and intended to run on a background thread off the UI/audio paths.
+/// Returns free pages from glibc arenas to the OS after startup, track
+/// downloads, or when the window goes inactive. Rate-limited so rapid events
+/// cannot thrash the allocator, and intended to run on a background thread off
+/// the UI/audio paths.
 #[cfg(target_os = "linux")]
 pub(crate) fn trim_unused_heap() {
     use std::sync::Mutex;

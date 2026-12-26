@@ -371,6 +371,18 @@ fn main() {
                         .detach();
                     });
                     diagnostics::event("INFO", "main window construction complete");
+                    #[cfg(target_os = "linux")]
+                    {
+                        let timer_executor = cx.background_executor().clone();
+                        cx.background_executor()
+                            .spawn(async move {
+                                timer_executor
+                                    .timer(std::time::Duration::from_secs(5))
+                                    .await;
+                                platform::linux_allocator::trim_unused_heap();
+                            })
+                            .detach();
+                    }
                     let root = cx.new(|cx| Root::new(view, window, cx));
                     if let Some(store) = plugin_startup.as_ref() {
                         plugins::activate_enabled(store, cx);

@@ -1035,6 +1035,10 @@ impl StreamResolver {
                         )
                         .await;
                     }
+                    #[cfg(target_os = "linux")]
+                    let _ = tokio::task::spawn_blocking(
+                        crate::platform::linux_allocator::trim_unused_heap,
+                    );
                     return (writer, Ok(()));
                 }
                 Err(error) if error.refresh_source && source_budget.take_source_refresh() => {

@@ -162,13 +162,13 @@ pub(super) fn register_seek_pointer_handlers(
 pub(super) fn progress_control(
     model: Entity<PlaybackModel>,
     state: Rc<Cell<SeekPointerState>>,
-    buffered: BufferedVisual,
+    buffered_fraction: f32,
     seek_fill: SeekFillVisual,
     enabled: bool,
     cx: &mut Context<PlaybackView>,
 ) -> AnyElement {
-    // Keep the component slider for pointer interaction and paint the
-    // four-pixel track separately so no thumb is visible.
+    // Paint the four-pixel track and handle pointer interaction directly so no
+    // thumb is visible.
     div()
         .id("playback-progress")
         .flex_1()
@@ -208,31 +208,18 @@ pub(super) fn progress_control(
                 .h(px(4.))
                 .rounded_full()
                 .bg(rgb(BORDER))
-                .when(buffered.target > 0.0 || buffered.active, move |this| {
-                    let buffered_bar = div()
-                        .id("playback-buffered")
-                        .absolute()
-                        .top_0()
-                        .left_0()
-                        .bottom_0()
-                        .w(relative(buffered.from))
-                        .rounded_full()
-                        .bg(rgba(0x94a3b261))
-                        .with_animation(
-                            format!(
-                                "playback-buffered-{}-{}",
-                                buffered.generation, buffered.epoch
-                            ),
-                            crate::motion::content(),
-                            move |this, delta| {
-                                this.w(relative(crate::motion::lerp(
-                                    buffered.from,
-                                    buffered.target,
-                                    delta,
-                                )))
-                            },
-                        );
-                    this.child(buffered_bar)
+                .when(buffered_fraction > 0.0, move |this| {
+                    this.child(
+                        div()
+                            .id("playback-buffered")
+                            .absolute()
+                            .top_0()
+                            .left_0()
+                            .bottom_0()
+                            .w(relative(buffered_fraction))
+                            .rounded_full()
+                            .bg(rgba(0x94a3b261)),
+                    )
                 })
                 .when(seek_fill.target > 0.0 || seek_fill.active, move |this| {
                     let playback_fill = if seek_fill.active {

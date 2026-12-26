@@ -81,7 +81,6 @@ pub(crate) struct PlaybackModel {
     automation: super::automation::AutomationState,
     automation_task: Option<Task<()>>,
     cancellation: CancellationToken,
-    pub(crate) seek_slider: Entity<SliderState>,
     pub(crate) volume_slider: Entity<SliderState>,
     pub(crate) progress: Entity<PlaybackProgress>,
     seek_slider_interaction: SeekSliderInteraction,
@@ -152,7 +151,6 @@ struct SeekSliderInteraction {
     generation: Option<u64>,
     preview_fraction: Option<f32>,
     cancelled: bool,
-    pointer_change: Option<SliderValue>,
     control_disabled: bool,
 }
 
@@ -184,16 +182,6 @@ impl SeekSliderInteraction {
         accepted.then_some(fraction)
     }
 
-    fn record_pointer_change(&mut self, value: SliderValue) {
-        self.pointer_change = Some(value);
-    }
-
-    fn suppress_pointer_change(&mut self, value: SliderValue) -> bool {
-        let matches = self.pointer_change == Some(value);
-        self.pointer_change = None;
-        matches
-    }
-
     fn cancel(&mut self) {
         self.preview_fraction = None;
         if self.generation.is_some() {
@@ -204,7 +192,6 @@ impl SeekSliderInteraction {
     fn begin_new_pointer_interaction(&mut self) {
         if !self.control_disabled {
             self.clear_interaction();
-            self.pointer_change = None;
         }
     }
 
@@ -468,12 +455,6 @@ impl PlaybackModel {
         let _ = state.set_skip_explicit(content_preferences.block_explicit);
         let _ = state.set_block_ai(content_preferences.block_ai);
         state.restore_sidebar(sidebar_preferences.0, sidebar_preferences.1);
-        let seek_slider = cx.new(|_| {
-            SliderState::new()
-                .max(1.)
-                .step(SEEK_SLIDER_STEP)
-                .default_value(0.)
-        });
         let volume = state.volume;
         let volume_slider = cx.new(move |_| {
             SliderState::new()
@@ -519,7 +500,6 @@ impl PlaybackModel {
             automation: super::automation::AutomationState::default(),
             automation_task: None,
             cancellation: CancellationToken::new(),
-            seek_slider: seek_slider.clone(),
             volume_slider: volume_slider.clone(),
             progress,
             seek_slider_interaction: SeekSliderInteraction::default(),
@@ -559,41 +539,6 @@ impl PlaybackModel {
             poll_wake: Arc::new(tokio::sync::Notify::new()),
             background_ui_suspended: false,
         };
-        cx.subscribe(&seek_slider, |this, _, event: &SliderEvent, cx| {
-            if let SliderEvent::Change(value) = event {
-                this.seek_slider_interaction.record_pointer_change(*value);
-            }
-            match seek_slider_action(event) {
-                SeekSliderAction::Preview(fraction) => this.preview_seek_fraction(fraction, cx),
-                SeekSliderAction::Commit(fraction) => this.commit_seek_fraction(fraction, cx),
-                SeekSliderAction::Ignore => {}
-            }
-        })
-        .detach();
-        cx.observe(&seek_slider, |this, slider, cx| {
-            let value = slider.read(cx).value();
-            if this.seek_slider_interaction.suppress_pointer_change(value) {
-                return;
-            }
-            let current = if matches!(
-                this.state.status,
-                PlaybackStatus::Playing | PlaybackStatus::Paused
-            ) && !this.state.duration.is_zero()
-            {
-                Some(this.state.position.as_secs_f32() / this.state.duration.as_secs_f32())
-            } else {
-                None
-            };
-            let Some(fraction) = seek_slider_accessibility_commit(
-                value,
-                current,
-                this.seek_slider_interaction.preview_fraction,
-            ) else {
-                return;
-            };
-            this.seek_fraction(fraction, cx);
-        })
-        .detach();
         cx.subscribe(&volume_slider, |this, _, event: &SliderEvent, cx| {
             if let SliderEvent::Change(SliderValue::Single(volume)) = event {
                 this.set_volume(*volume, cx);

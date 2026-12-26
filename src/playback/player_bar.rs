@@ -67,7 +67,6 @@ const FAVORITE_PINK: u32 = 0xec4899;
 pub(crate) struct PlaybackView {
     model: Entity<PlaybackModel>,
     progress: Entity<PlaybackProgress>,
-    seek_slider: Entity<SliderState>,
     volume_slider: Entity<SliderState>,
     account: Entity<AccountState>,
     downloads: Entity<DownloadModel>,
@@ -78,7 +77,6 @@ pub(crate) struct PlaybackView {
     seek_control_enabled: Option<bool>,
     seek_pointer_state: Rc<Cell<SeekPointerState>>,
     volume_pointer_state: Rc<Cell<VolumePointerState>>,
-    buffered_motion: BufferedMotion,
     seek_fill_motion: SeekFillMotion,
     volume_motion: VolumeMotion,
     last_seek_commit_epoch: u64,
@@ -111,7 +109,6 @@ impl PlaybackView {
         cx.observe(&progress, |_, _, cx| cx.notify()).detach();
         cx.observe(&favorites, |_, _, cx| cx.notify()).detach();
         Self {
-            seek_slider: model.read(cx).seek_slider.clone(),
             volume_slider: model.read(cx).volume_slider.clone(),
             progress,
             model,
@@ -125,7 +122,6 @@ impl PlaybackView {
             seek_control_enabled: None,
             seek_pointer_state: Rc::new(Cell::new(SeekPointerState::default())),
             volume_pointer_state: Rc::new(Cell::new(VolumePointerState::default())),
-            buffered_motion: BufferedMotion::default(),
             seek_fill_motion: SeekFillMotion::default(),
             volume_motion: VolumeMotion::default(),
             last_seek_commit_epoch: 0,

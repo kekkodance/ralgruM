@@ -2,18 +2,15 @@ use std::cell::RefCell;
 use std::time::Duration;
 
 use super::{
-    ACTIVE_POLL_INTERVAL, DownloadProgress, IDLE_POLL_INTERVAL, SEEK_SLIDER_STEP, SeekSliderAction,
+    ACTIVE_POLL_INTERVAL, DownloadProgress, IDLE_POLL_INTERVAL, SEEK_SLIDER_STEP,
     SeekSliderInteraction, adjacent_track, apply_buffered_progress, apply_download_progress,
     apply_timeline_suffix_progress, completed_download_size, effective_sink_gain,
     listen_history_changed_on_completion, listen_history_scope_matches, media_play_should_toggle,
     pause_silently, player_format_label, poll_interval_for_state, quality_label,
-    seek_slider_accessibility_commit, seek_slider_action,
 };
 use crate::playback::fade::{USER_FADE_DURATION, USER_FADE_SETTLE_TIMEOUT};
 use crate::playback::progressive::TimelineSuffixState;
 use crate::playback::{PlaybackProvider, PlaybackState, PlaybackStatus, PlaybackTrack};
-
-use gpui_component::slider::{SliderEvent, SliderValue};
 
 #[test]
 fn idle_playback_backs_off_transport_poll_interval() {
@@ -175,63 +172,12 @@ fn media_play_restarts_ended_playback() {
 }
 
 #[test]
-fn seek_slider_previews_changes_and_commits_once_on_release() {
-    assert_eq!(SEEK_SLIDER_STEP, 0.01);
-    assert_eq!(
-        seek_slider_action(&SliderEvent::Change(SliderValue::Single(0.42))),
-        SeekSliderAction::Preview(0.42)
-    );
-    assert_eq!(
-        seek_slider_action(&SliderEvent::Release(SliderValue::Single(0.42))),
-        SeekSliderAction::Commit(0.42)
-    );
-}
-
-#[test]
-fn seek_slider_click_is_a_preview_followed_by_one_commit() {
-    let click = [
-        seek_slider_action(&SliderEvent::Change(SliderValue::Single(0.75))),
-        seek_slider_action(&SliderEvent::Release(SliderValue::Single(0.75))),
-    ];
-    assert_eq!(
-        click,
-        [
-            SeekSliderAction::Preview(0.75),
-            SeekSliderAction::Commit(0.75)
-        ]
-    );
-}
-
-#[test]
 fn seek_pointer_release_commits_once() {
+    assert_eq!(SEEK_SLIDER_STEP, 0.01);
     let mut interaction = SeekSliderInteraction::default();
     assert!(interaction.preview(7, 0.5025));
     assert_eq!(interaction.commit(7, 0.5025), Some(0.5025));
     assert_eq!(interaction.commit(7, 0.5025), None);
-}
-
-#[test]
-fn seek_slider_ignores_range_events() {
-    assert_eq!(
-        seek_slider_action(&SliderEvent::Change(SliderValue::Range(0.2, 0.8))),
-        SeekSliderAction::Ignore
-    );
-    assert_eq!(
-        seek_slider_action(&SliderEvent::Release(SliderValue::Range(0.2, 0.8))),
-        SeekSliderAction::Ignore
-    );
-}
-
-#[test]
-fn seek_slider_actions_clamp_to_the_playback_range() {
-    assert_eq!(
-        seek_slider_action(&SliderEvent::Change(SliderValue::Single(-0.2))),
-        SeekSliderAction::Preview(0.0)
-    );
-    assert_eq!(
-        seek_slider_action(&SliderEvent::Release(SliderValue::Single(1.2))),
-        SeekSliderAction::Commit(1.0)
-    );
 }
 
 #[test]
@@ -254,36 +200,6 @@ fn held_drag_cannot_rearm_until_release() {
     assert_eq!(interaction.commit(8, 0.5), None);
     assert!(interaction.preview(8, 0.75));
     assert_eq!(interaction.commit(8, 0.75), Some(0.75));
-}
-
-#[test]
-fn slider_accessibility_value_commits_only_when_enabled_and_not_previewing() {
-    assert_eq!(
-        seek_slider_accessibility_commit(SliderValue::Single(0.31), Some(0.2), None),
-        Some(0.31)
-    );
-    assert_eq!(
-        seek_slider_accessibility_commit(SliderValue::Single(0.31), Some(0.2), Some(0.31)),
-        None
-    );
-    assert_eq!(
-        seek_slider_accessibility_commit(SliderValue::Single(0.31), None, None),
-        None
-    );
-}
-
-#[test]
-fn cancelled_pointer_change_is_suppressed_before_accessibility_inference() {
-    let mut interaction = SeekSliderInteraction::default();
-    let value = SliderValue::Single(0.6);
-    interaction.record_pointer_change(value);
-    interaction.preview(7, 0.6);
-    interaction.cancel();
-
-    let should_seek = !interaction.suppress_pointer_change(value)
-        && seek_slider_accessibility_commit(value, Some(0.2), interaction.preview_fraction)
-            .is_some();
-    assert!(!should_seek);
 }
 
 #[test]

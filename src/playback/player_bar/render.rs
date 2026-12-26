@@ -106,7 +106,6 @@ impl Render for PlaybackView {
                 self.volume_pointer_state.set(VolumePointerState::default());
                 window.release_pointer();
             }
-            self.buffered_motion = BufferedMotion::default();
             self.seek_fill_motion.reset(seek_commit_epoch);
             self.last_seek_commit_epoch = seek_commit_epoch;
             self.last_display_progress = 0.;
@@ -160,14 +159,6 @@ impl Render for PlaybackView {
         } else {
             (visible_buffered.as_secs_f32() / duration.as_secs_f32()).clamp(0.0, 1.0)
         };
-        let buffered_visual =
-            self.buffered_motion
-                .prepare(generation, buffered_fraction, now, cx.reduce_motion());
-        if self.seek_slider.read(cx).value() != SliderValue::Single(display_progress) {
-            self.seek_slider.update(cx, |slider, cx| {
-                slider.set_value(display_progress, window, cx);
-            });
-        }
         if self.volume_slider.read(cx).value() != SliderValue::Single(volume) {
             self.volume_slider.update(cx, |slider, cx| {
                 slider.set_value(volume, window, cx);
@@ -613,7 +604,7 @@ impl Render for PlaybackView {
                     .child(progress_control(
                         self.model.clone(),
                         self.seek_pointer_state.clone(),
-                        buffered_visual,
+                        buffered_fraction,
                         seek_fill_visual,
                         seek_bar_enabled,
                         cx,
