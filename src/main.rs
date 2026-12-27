@@ -66,12 +66,12 @@ fn start_browser_link_pump(
                     tray::restore_main_window(cx);
                     true
                 }
-                platform::windows_browser_link::BrowserLinkEvent::Open(entity) => shell
-                    .update(cx, |app, cx| {
-                        tray::restore_main_window(cx);
-                        app.open_browser_link(entity, cx)
-                    })
-                    .is_ok(),
+                platform::windows_browser_link::BrowserLinkEvent::Open(entity) => {
+                    tray::restore_main_window(cx);
+                    shell
+                        .update(cx, |app, cx| app.open_browser_link(entity, cx))
+                        .is_ok()
+                }
             });
             if !alive {
                 break;
@@ -98,12 +98,12 @@ fn start_browser_link_pump(
                     tray::restore_main_window(cx);
                     true
                 }
-                platform::linux_instance::BrowserLinkEvent::Open(entity) => shell
-                    .update(cx, |app, cx| {
-                        tray::restore_main_window(cx);
-                        app.open_browser_link(entity, cx)
-                    })
-                    .is_ok(),
+                platform::linux_instance::BrowserLinkEvent::Open(entity) => {
+                    tray::restore_main_window(cx);
+                    shell
+                        .update(cx, |app, cx| app.open_browser_link(entity, cx))
+                        .is_ok()
+                }
             });
             if !alive {
                 break;
