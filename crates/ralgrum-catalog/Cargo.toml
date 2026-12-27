@@ -50,5 +50,6 @@ windows-sys = { version = "0.101.0", features = [
 ] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
+dirs = "7.0.0"
 keyring = { version = "3", features = ["sync-secret-service"] }
 zbus = "6"

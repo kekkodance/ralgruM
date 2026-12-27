@@ -6330,6 +6330,7 @@ version = "0.1.0"
 dependencies = [
  "base64 0.23.1",
  "chrono",
+ "dirs 7.0.0",
  "futures",
  "image",
  "keyring",

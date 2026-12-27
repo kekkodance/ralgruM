@@ -1,4 +1,6 @@
 #[cfg(all(target_os = "linux", any(test, feature = "test-support")))]
+use dirs as _;
+#[cfg(all(target_os = "linux", any(test, feature = "test-support")))]
 use zbus as _;
 
 #[cfg(any(
