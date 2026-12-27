@@ -53,7 +53,6 @@ jobs:
         run: powershell -ExecutionPolicy Bypass -File scripts/setup-asio-toolchain.ps1
 
       - name: Install stable Rust
-        id: rust
         uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
@@ -75,14 +74,9 @@ jobs:
       - name: Set up mr boxington cache
         uses: jdx/mr-boxington-action@v1
         with:
-          github-cache-mode: objects
-          isolate-objects-cache: 'true'
-          clean-target-before-export: 'true'
+          cache-key-suffix: stub-windows
           incremental: 'false'
           save-on-workflow-dispatch: 'true'
-          cache-key: win32-x64-mbx-v1-objects-${{ steps.rust.outputs.cachekey }}-${{ hashFiles('Cargo.lock', '**/Cargo.toml', '.cargo/config.toml') }}-stub-windows
-          restore-keys: |
-            win32-x64-mbx-v1-objects-${{ steps.rust.outputs.cachekey }}-
 
       - parallel:
           - name: Check formatting
@@ -97,14 +91,10 @@ jobs:
 
           # mbx test compiles workspace library tests and the main Windows binary tests; clippy checks all targets.
           - name: Run tests
-            env:
-              CARGO_TARGET_DIR: ${{ runner.temp }}/target-test
             run: mbx test --profile ci --locked --workspace --lib --bin ralgruM
 
-          - name: Run Clippy
-            env:
-              CARGO_TARGET_DIR: ${{ runner.temp }}/target-clippy
-            run: mbx clippy --profile ci --locked --workspace --all-targets --no-deps -- -D warnings
+      - name: Run Clippy
+        run: mbx clippy --profile ci --locked --workspace --all-targets --no-deps -- -D warnings
 
   stub-linux:
     name: Stub checks (${{ matrix.target }})
