@@ -181,14 +181,15 @@ if (-not $BuildOnly) {
 }
 
 $timer = [System.Diagnostics.Stopwatch]::StartNew()
-$buildArguments = @('build', '--locked', '--manifest-path', 'Cargo.toml')
+$buildArguments = @('build', '--locked', '--manifest-path', 'Cargo.toml', '--bin', 'ralgruM')
 if ($BuildOnly) {
     $buildArguments += @('--target-dir', 'target\build-only')
 }
 if ($Release) {
     $buildArguments += '--release'
 }
-& cargo @buildArguments
+$buildTool = if (Get-Command 'mbx' -ErrorAction SilentlyContinue) { 'mbx' } else { 'cargo' }
+& $buildTool @buildArguments
 if ($LASTEXITCODE -ne 0) { throw 'Native GPUI build failed.' }
 $timer.Stop()
 

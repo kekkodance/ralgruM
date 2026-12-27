@@ -64,8 +64,11 @@ jobs:
           if (-not (Test-Path -LiteralPath $rustLld)) {
             throw "Expected rust-lld at '$rustLld'"
           }
-          "CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER=$rustLld" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
-          'CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS=-C linker-flavor=lld-link' | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          $lldDir = Join-Path $env:RUNNER_TEMP 'lld-bin'
+          New-Item -ItemType Directory -Path $lldDir -Force | Out-Null
+          $lldLink = Join-Path $lldDir 'lld-link.exe'
+          Copy-Item -LiteralPath $rustLld -Destination $lldLink -Force
+          "CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER=$lldLink" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
 
       - name: Set up mr boxington cache
         uses: jdx/mr-boxington-action@v1
