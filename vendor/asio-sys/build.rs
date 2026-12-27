@@ -132,7 +132,7 @@ fn create_lib(cpal_asio_dir: &Path) {
         .include(format!("{}/{}", cpal_asio_dir.display(), "host"))
         .include(format!("{}/{}", cpal_asio_dir.display(), "common"))
         .include(format!("{}/{}", cpal_asio_dir.display(), "host/pc"))
-        .include("asio-link/helpers.hpp")
+        .include("asio-link")
         .file("asio-link/helpers.cpp")
         .files(cpp_paths)
         .cpp(true)

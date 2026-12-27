@@ -106,12 +106,24 @@ debug = false
 
 [profile.ci]
 inherits = "dev"
-opt-level = 0
+opt-level = 1
 debug = 0
 
 [profile.ci.package."*"]
 opt-level = 0
 debug = false
+
+[profile.ci.package.sha2]
+opt-level = 3
+
+[profile.ci.package.digest]
+opt-level = 3
+
+[profile.ci.package.block-buffer]
+opt-level = 3
+
+[profile.ci.package.cpufeatures]
+opt-level = 3
 
 [profile.release]
 lto = "fat"

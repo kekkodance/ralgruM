@@ -2,6 +2,11 @@ use std::{
     collections::BTreeMap,
     fs,
     path::{Path, PathBuf},
+    sync::{
+        Mutex,
+        atomic::{AtomicUsize, Ordering},
+    },
+    thread,
 };
 
 use sha2::{Digest, Sha256};
@@ -213,10 +218,35 @@ const BOUNDARY_FINGERPRINTS: &[(usize, &str)] = &[
     ),
 ];
 
-type FingerprintGroups = BTreeMap<usize, Vec<[u8; 32]>>;
+#[derive(Default)]
+struct FingerprintGroup {
+    first_byte_mask: [u64; 4],
+    digests: Vec<[u8; 32]>,
+}
+
+impl FingerprintGroup {
+    fn insert(&mut self, digest: [u8; 32]) {
+        let first = usize::from(digest[0]);
+        self.first_byte_mask[first >> 6] |= 1_u64 << (first & 63);
+        if !self.digests.contains(&digest) {
+            self.digests.push(digest);
+        }
+    }
+
+    #[inline(always)]
+    fn contains(&self, digest: &[u8; 32]) -> bool {
+        let first = usize::from(digest[0]);
+        if (self.first_byte_mask[first >> 6] & (1_u64 << (first & 63))) == 0 {
+            return false;
+        }
+        self.digests.contains(digest)
+    }
+}
+
+type FingerprintGroups = BTreeMap<usize, FingerprintGroup>;
 
 fn fingerprint_groups(entries: &[(usize, &str)]) -> FingerprintGroups {
-    let mut groups = BTreeMap::<usize, Vec<[u8; 32]>>::new();
+    let mut groups = BTreeMap::<usize, FingerprintGroup>::new();
     for &(length, hex) in entries {
         assert!(length > 0);
         assert_eq!(hex.len(), 64);
@@ -225,7 +255,7 @@ fn fingerprint_groups(entries: &[(usize, &str)]) -> FingerprintGroups {
             *byte = u8::from_str_radix(&hex[index * 2..index * 2 + 2], 16)
                 .expect("invalid opaque fingerprint");
         }
-        groups.entry(length).or_default().push(digest);
+        groups.entry(length).or_default().insert(digest);
     }
     groups
 }
@@ -351,17 +381,65 @@ fn violation(path: &Path, digest: &[u8; 32]) -> String {
     format!("{}: {}", path.display(), hex_digest(digest))
 }
 
+fn scan_public_source(
+    checkout: &Path,
+    path: &Path,
+    fingerprints: &FingerprintGroups,
+) -> Result<(), String> {
+    let relative = path.strip_prefix(checkout).expect("checkout descendant");
+    let source =
+        fs::read(path).map_err(|_| format!("{}: unreadable Rust source", relative.display()))?;
+    if let Some(digest) = matching_fingerprint(&source, fingerprints) {
+        return Err(violation(relative, &digest));
+    }
+    Ok(())
+}
+
 fn scan_public_sources(checkout: &Path, fingerprints: &FingerprintGroups) -> Result<(), String> {
     let checkout = checkout
         .canonicalize()
         .map_err(|_| "unreadable checkout root".to_owned())?;
-    for path in public_rust_sources(&checkout)? {
-        let relative = path.strip_prefix(&checkout).expect("checkout descendant");
-        let source = fs::read(&path)
-            .map_err(|_| format!("{}: unreadable Rust source", relative.display()))?;
-        if let Some(digest) = matching_fingerprint(&source, fingerprints) {
-            return Err(violation(relative, &digest));
+    let sources = public_rust_sources(&checkout)?;
+    let workers = thread::available_parallelism()
+        .map_or(1, usize::from)
+        .min(sources.len());
+    if workers <= 1 {
+        for path in &sources {
+            scan_public_source(&checkout, path, fingerprints)?;
         }
+        return Ok(());
+    }
+    let next_index = AtomicUsize::new(0);
+    let earliest_failure = AtomicUsize::new(usize::MAX);
+    let first_error = Mutex::new(None::<(usize, String)>);
+    thread::scope(|scope| {
+        for _ in 0..workers {
+            scope.spawn(|| {
+                loop {
+                    let index = next_index.fetch_add(1, Ordering::Relaxed);
+                    if index >= sources.len() || index >= earliest_failure.load(Ordering::Acquire) {
+                        break;
+                    }
+                    if let Err(error) = scan_public_source(&checkout, &sources[index], fingerprints)
+                    {
+                        earliest_failure.fetch_min(index, Ordering::AcqRel);
+                        let mut guard = first_error
+                            .lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner);
+                        if guard.as_ref().is_none_or(|(best, _)| index < *best) {
+                            *guard = Some((index, error));
+                        }
+                        break;
+                    }
+                }
+            });
+        }
+    });
+    if let Some((_, error)) = first_error
+        .into_inner()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+    {
+        return Err(error);
     }
     Ok(())
 }
