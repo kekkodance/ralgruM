@@ -3,7 +3,7 @@ use std::{
     io::{BufReader, Seek, SeekFrom},
     path::{Path, PathBuf},
     sync::{
-        Arc,
+        Arc, Mutex,
         atomic::{AtomicBool, Ordering},
         mpsc,
     },
@@ -36,8 +36,7 @@ use super::standby::{PreparedSource, ProgressiveSeek, SinkProbe};
 
 pub(crate) type DecodedSource = Box<dyn Source + Send>;
 
-#[cfg(target_os = "linux")]
-const LINUX_PREFERRED_SAMPLE_RATE: u32 = 48_000;
+const DEFAULT_STREAM_SAMPLE_RATE: u32 = 48_000;
 
 #[cfg(any(target_os = "linux", test))]
 const fn linux_buffer_frames(sample_rate_hz: u32) -> u32 {
@@ -59,6 +58,123 @@ fn channel_count(channels: u16) -> rodio::ChannelCount {
 
 fn sample_rate(sample_rate: u32) -> rodio::SampleRate {
     rodio::SampleRate::new(sample_rate).expect("decoded audio always has a non-zero sample rate")
+}
+
+#[derive(Default)]
+struct DetachableFeedSlot {
+    source: Mutex<Option<rodio::queue::SourcesQueueOutput>>,
+}
+
+impl DetachableFeedSlot {
+    fn has_source(&self) -> bool {
+        self.source
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .is_some()
+    }
+
+    fn take_source(&self) -> Option<rodio::queue::SourcesQueueOutput> {
+        self.source
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .take()
+    }
+
+    fn store_source(&self, source: rodio::queue::SourcesQueueOutput) {
+        *self
+            .source
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(source);
+    }
+}
+
+/// Bridges a `Player`'s queue output into a mixer so an idle paused OS stream
+/// can be dropped and reopened later without losing the live decoder position,
+/// progressive reader, or armed standby track.
+struct DetachableFeed {
+    source: Option<rodio::queue::SourcesQueueOutput>,
+    slot: Arc<DetachableFeedSlot>,
+    sample_in_frame: usize,
+}
+
+impl DetachableFeed {
+    fn new(source: rodio::queue::SourcesQueueOutput, slot: Arc<DetachableFeedSlot>) -> Self {
+        Self {
+            source: Some(source),
+            slot,
+            sample_in_frame: 0,
+        }
+    }
+}
+
+impl Iterator for DetachableFeed {
+    type Item = rodio::Sample;
+
+    #[inline]
+    fn next(&mut self) -> Option<Self::Item> {
+        let source = self.source.as_mut()?;
+        let sample = source.next()?;
+        let channels = usize::from(source.channels().get());
+        self.sample_in_frame = (self.sample_in_frame + 1) % channels;
+        Some(sample)
+    }
+}
+
+impl Source for DetachableFeed {
+    #[inline]
+    fn current_span_len(&self) -> Option<usize> {
+        self.source.as_ref().and_then(Source::current_span_len)
+    }
+
+    #[inline]
+    fn channels(&self) -> rodio::ChannelCount {
+        self.source
+            .as_ref()
+            .map_or_else(|| channel_count(2), Source::channels)
+    }
+
+    #[inline]
+    fn sample_rate(&self) -> rodio::SampleRate {
+        self.source.as_ref().map_or_else(
+            || sample_rate(DEFAULT_STREAM_SAMPLE_RATE),
+            Source::sample_rate,
+        )
+    }
+
+    #[inline]
+    fn total_duration(&self) -> Option<Duration> {
+        self.source.as_ref().and_then(Source::total_duration)
+    }
+
+    #[inline]
+    fn try_seek(&mut self, pos: Duration) -> Result<(), SeekError> {
+        match self.source.as_mut() {
+            Some(source) => source.try_seek(pos),
+            None => Err(SeekError::NotSupported {
+                underlying_source: std::any::type_name::<Self>(),
+            }),
+        }
+    }
+}
+
+impl Drop for DetachableFeed {
+    fn drop(&mut self) {
+        // Only park the queue back into the slot when the engine still holds a
+        // reference to resume it later; a stopped or replaced sink drops cleanly.
+        if Arc::strong_count(&self.slot) > 1
+            && let Some(mut source) = self.source.take()
+        {
+            let channels = usize::from(source.channels().get());
+            if self.sample_in_frame > 0 && self.sample_in_frame < channels {
+                for _ in self.sample_in_frame..channels {
+                    if source.next().is_none() {
+                        break;
+                    }
+                }
+            }
+            self.slot.store_source(source);
+        }
+    }
 }
 
 struct PendingProgressiveReload {
@@ -90,9 +206,11 @@ impl SeekCompletion {
 
 pub(crate) trait AudioEngine {
     fn load(&mut self, prepared: PreparedSource, volume: f32, playing: bool) -> Option<Duration>;
-    fn play(&self);
+    fn play(&mut self);
     fn pause(&self);
     fn stop(&mut self);
+    fn has_open_stream(&self) -> bool;
+    fn release_paused_stream(&mut self) -> bool;
     fn seek(&mut self, position: Duration) -> Result<SeekOutcome, String>;
     fn seek_for_output_restore(&mut self, position: Duration) -> Result<SeekOutcome, String> {
         self.seek(position)
@@ -237,6 +355,8 @@ pub(crate) struct RodioEngine {
     /// not, because its teardown can crash inside the wedged driver.
     stream_slept_through: bool,
     sink: Arc<Player>,
+    feed_slot: Option<Arc<DetachableFeedSlot>>,
+    preferred_stream_rate: rodio::SampleRate,
     retained_files: Vec<tempfile::NamedTempFile>,
     progressive_seek: Option<ProgressiveSeek>,
     standby_progressive_seek: Option<ProgressiveSeek>,
@@ -261,8 +381,10 @@ pub(crate) struct RodioEngine {
 
 impl Drop for RodioEngine {
     fn drop(&mut self) {
-        #[cfg(target_os = "linux")]
-        if let Some(stream) = self.stream.as_mut() {
+        self.feed_slot = None;
+        if !matches!(self.output_target, AudioOutputTarget::AsioDriver(_))
+            && let Some(stream) = self.stream.as_mut()
+        {
             stream.log_on_drop(false);
         }
         if matches!(self.output_target, AudioOutputTarget::AsioDriver(_)) {
@@ -295,20 +417,17 @@ impl RodioEngine {
         let stream = Self::open_output_stream(&output_target)?;
         #[cfg(windows)]
         Self::register_driver_reset_listener();
-        #[cfg(target_os = "linux")]
-        let (stream, sink) = {
+        let (stream, sink) = if matches!(output_target, AudioOutputTarget::AsioDriver(_)) {
+            let sink = Arc::new(Player::connect_new(stream.mixer()));
+            (Some(stream), sink)
+        } else {
             // Probe succeeded; drop the idle stream until audio actually loads
-            // so PipeWire/ALSA does not keep an empty playback node awake.
+            // so the OS audio server does not keep an empty playback node awake.
             let mut stream = stream;
             stream.log_on_drop(false);
             drop(stream);
             let (sink, _queue) = Player::new();
             (None, Arc::new(sink))
-        };
-        #[cfg(not(target_os = "linux"))]
-        let (stream, sink) = {
-            let sink = Arc::new(Player::connect_new(stream.mixer()));
-            (Some(stream), sink)
         };
         Ok(Self {
             stream,
@@ -316,6 +435,8 @@ impl RodioEngine {
             retired_sinks: Vec::new(),
             stream_slept_through: false,
             sink,
+            feed_slot: None,
+            preferred_stream_rate: sample_rate(DEFAULT_STREAM_SAMPLE_RATE),
             retained_files: Vec::new(),
             progressive_seek: None,
             standby_progressive_seek: None,
@@ -335,18 +456,33 @@ impl RodioEngine {
         })
     }
 
-    #[cfg(target_os = "linux")]
     fn ensure_stream_ready(&mut self, preferred_rate: rodio::SampleRate) {
+        if matches!(self.output_target, AudioOutputTarget::AsioDriver(_)) {
+            return;
+        }
+        #[cfg(target_os = "linux")]
         if let Some(stream) = self.stream.as_ref()
             && stream.config().sample_rate() == preferred_rate
         {
             return;
         }
+        #[cfg(not(target_os = "linux"))]
+        {
+            let _ = preferred_rate;
+            if self.stream.is_some() {
+                return;
+            }
+        }
         if let Some(mut old) = self.stream.take() {
             old.log_on_drop(false);
             drop(old);
         }
-        match Self::open_output_stream_for_rate(&self.output_target, preferred_rate) {
+        #[cfg(target_os = "linux")]
+        let open =
+            |target: &AudioOutputTarget| Self::open_output_stream_for_rate(target, preferred_rate);
+        #[cfg(not(target_os = "linux"))]
+        let open = |target: &AudioOutputTarget| Self::open_output_stream(target);
+        match open(&self.output_target) {
             Ok(stream) => self.stream = Some(stream),
             Err(error) if matches!(self.output_target, AudioOutputTarget::Device(_)) => {
                 diagnostics::event(
@@ -355,10 +491,7 @@ impl RodioEngine {
                         "the selected output could not be reopened, using the system default: {error}"
                     ),
                 );
-                if let Ok(stream) = Self::open_output_stream_for_rate(
-                    &AudioOutputTarget::SystemDefault,
-                    preferred_rate,
-                ) {
+                if let Ok(stream) = open(&AudioOutputTarget::SystemDefault) {
                     self.output_target = AudioOutputTarget::SystemDefault;
                     self.stream = Some(stream);
                 }
@@ -372,8 +505,13 @@ impl RodioEngine {
         }
     }
 
-    #[cfg(target_os = "linux")]
     fn release_idle_stream(&mut self) {
+        if self.stream_slept_through
+            || matches!(self.output_target, AudioOutputTarget::AsioDriver(_))
+        {
+            return;
+        }
+        self.feed_slot = None;
         let (idle_sink, _queue) = Player::new();
         idle_sink.set_volume(self.sink.volume());
         self.sink = Arc::new(idle_sink);
@@ -383,13 +521,39 @@ impl RodioEngine {
         }
     }
 
+    fn resume_parked_stream(&mut self) {
+        if self.stream.is_some() || matches!(self.output_target, AudioOutputTarget::AsioDriver(_)) {
+            return;
+        }
+        let Some(slot) = self.feed_slot.clone() else {
+            return;
+        };
+        if !slot.has_source() {
+            return;
+        }
+        self.ensure_stream_ready(self.preferred_stream_rate);
+        let Some(stream) = self.stream.as_ref() else {
+            return;
+        };
+        if let Some(queue) = slot.take_source() {
+            stream.mixer().add(DetachableFeed::new(queue, slot));
+        }
+    }
+
     fn connect_new_sink(&mut self, preferred_rate: rodio::SampleRate) -> Arc<Player> {
-        #[cfg(target_os = "linux")]
+        self.preferred_stream_rate = preferred_rate;
+        self.feed_slot = None;
         self.ensure_stream_ready(preferred_rate);
-        #[cfg(not(target_os = "linux"))]
-        let _ = preferred_rate;
         if let Some(stream) = self.stream.as_ref() {
-            Arc::new(Player::connect_new(stream.mixer()))
+            if matches!(self.output_target, AudioOutputTarget::AsioDriver(_)) {
+                Arc::new(Player::connect_new(stream.mixer()))
+            } else {
+                let (sink, queue) = Player::new();
+                let slot = Arc::new(DetachableFeedSlot::default());
+                stream.mixer().add(DetachableFeed::new(queue, slot.clone()));
+                self.feed_slot = Some(slot);
+                Arc::new(sink)
+            }
         } else {
             let (sink, _queue) = Player::new();
             Arc::new(sink)
@@ -399,9 +563,17 @@ impl RodioEngine {
     pub(crate) fn supports_standby_sample_rate(&self, rate: rodio::SampleRate) -> bool {
         #[cfg(target_os = "linux")]
         {
-            self.stream
+            if let Some(stream) = self.stream.as_ref() {
+                stream.config().sample_rate() == rate
+            } else if self
+                .feed_slot
                 .as_ref()
-                .is_none_or(|stream| stream.config().sample_rate() == rate)
+                .is_some_and(DetachableFeedSlot::has_source)
+            {
+                self.preferred_stream_rate == rate
+            } else {
+                true
+            }
         }
         #[cfg(not(target_os = "linux"))]
         {
@@ -433,7 +605,7 @@ impl RodioEngine {
     fn open_output_stream(target: &AudioOutputTarget) -> Result<MixerDeviceSink, String> {
         #[cfg(target_os = "linux")]
         {
-            Self::open_output_stream_for_rate(target, sample_rate(LINUX_PREFERRED_SAMPLE_RATE))
+            Self::open_output_stream_for_rate(target, sample_rate(DEFAULT_STREAM_SAMPLE_RATE))
         }
         #[cfg(not(target_os = "linux"))]
         match target {
@@ -656,7 +828,7 @@ impl RodioEngine {
         let source = Self::decode_output_reload(reload);
         #[cfg(target_os = "linux")]
         let preferred_rate = source.as_ref().map_or_else(
-            || sample_rate(LINUX_PREFERRED_SAMPLE_RATE),
+            || sample_rate(DEFAULT_STREAM_SAMPLE_RATE),
             |decoded| decoded.sample_rate(),
         );
         #[cfg(target_os = "linux")]
@@ -1585,9 +1757,10 @@ impl AudioEngine for RodioEngine {
         duration
     }
 
-    fn play(&self) {
+    fn play(&mut self) {
         self.set_playback_intent(true);
         crate::plugins::minimeters::tap::set_paused(false);
+        self.resume_parked_stream();
         self.sink.play();
     }
     fn pause(&self) {
@@ -1606,10 +1779,35 @@ impl AudioEngine for RodioEngine {
         discard_progressive_seek(&mut self.standby_progressive_seek);
         self.front_reopen = None;
         self.standby_reopen = None;
+        self.feed_slot = None;
         self.sink.stop();
-        #[cfg(target_os = "linux")]
         self.release_idle_stream();
         crate::plugins::minimeters::tap::clear();
+    }
+    fn has_open_stream(&self) -> bool {
+        self.stream.is_some()
+    }
+    fn release_paused_stream(&mut self) -> bool {
+        if self.stream.is_none()
+            || self.stream_slept_through
+            || matches!(self.output_target, AudioOutputTarget::AsioDriver(_))
+            || !self.sink.is_paused()
+            || self.has_pending_seek()
+        {
+            return false;
+        }
+        if self.sink.empty() {
+            self.release_idle_stream();
+            return true;
+        }
+        let Some(slot) = self.feed_slot.as_ref() else {
+            return false;
+        };
+        if let Some(mut stream) = self.stream.take() {
+            stream.log_on_drop(false);
+            drop(stream);
+        }
+        slot.has_source()
     }
     fn seek(&mut self, position: Duration) -> Result<SeekOutcome, String> {
         crate::plugins::minimeters::tap::clear();
@@ -1643,6 +1841,10 @@ impl AudioEngine for RodioEngine {
             } else {
                 SeekOutcome::Applied
             });
+        }
+        self.resume_parked_stream();
+        if self.stream.is_none() {
+            return Err("The audio output is unavailable".into());
         }
         self.sink
             .try_seek(position)
@@ -1769,6 +1971,7 @@ impl AudioEngine for RodioEngine {
         self.cancel_pending_progressive_reload();
         discard_progressive_seek(&mut self.standby_progressive_seek);
         self.standby_reopen = None;
+        self.feed_slot = None;
         self.sink.stop();
         // Tearing down a slept-through ASIO stream can crash inside the
         // wedged driver, so park it instead of dropping it. A wake-driven
@@ -1798,11 +2001,16 @@ impl AudioEngine for RodioEngine {
             #[cfg(not(target_os = "linux"))]
             if matches!(self.output_target, AudioOutputTarget::AsioDriver(_)) {
                 crate::playback::asio_thread::drop_asio_streams(vec![old]);
+            } else {
+                let mut old = old;
+                old.log_on_drop(false);
+                drop(old);
             }
         } else {
             self.stream = Some(stream);
         }
         self.stream_slept_through = false;
+        self.output_target = target;
 
         // A wake-recovery install may carry the source while the receiving
         // engine is a freshly rebuilt shell: its sink is empty because the
@@ -1837,20 +2045,18 @@ impl AudioEngine for RodioEngine {
             } else {
                 sink.pause();
                 self.sink = sink;
-                #[cfg(target_os = "linux")]
                 if !recovered_shell {
                     self.release_idle_stream();
                 }
             }
         }
-        let label = match &target {
+        let label = match &self.output_target {
             AudioOutputTarget::SystemDefault => "the system default".to_owned(),
             AudioOutputTarget::Device(name) | AudioOutputTarget::AsioDriver(name) => {
                 format!("\"{name}\"")
             }
         };
         diagnostics::event("INFO", format!("audio output switched to {label}"));
-        self.output_target = target;
         if had_source && !restored {
             OutputSwitch::SourceLost
         } else {
@@ -1886,6 +2092,7 @@ impl AudioEngine for RodioEngine {
         self.cancel_pending_progressive_reload();
         self.active_suffix = None;
         self.landed_suffix = None;
+        self.resume_parked_stream();
         self.sink.skip_one();
     }
     fn activate_standby(&mut self) {

@@ -77,8 +77,8 @@ wmi = { version = "0.18.4", default-features = false }
 
 # Linux desktop integration: MPRIS media keys (souvlaki/libdbus), tray icon
 # (libappindicator via tray-icon's gtk feature, which also brings muda for
-# the native menu), sign-in webview (wry on WebKitGTK), and logind power
-# events (zbus).
+# the native menu), sign-in webview (wry on WebKitGTK), and D-Bus integration
+# (zbus).
 [target.'cfg(target_os = "linux")'.dependencies]
 souvlaki = "0.9.3"
 tray-icon = { version = "=0.24.1", default-features = false, features = ["gtk"] }

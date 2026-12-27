@@ -824,3 +824,104 @@ fn linux_buffer_frames_scales_with_sample_rate() {
     assert_eq!(linux_buffer_frames(96_000), 8_192);
     assert_eq!(linux_buffer_frames(192_000), 16_384);
 }
+
+#[test]
+fn detachable_feed_returns_queue_aligned_to_stereo_frame_on_drop() {
+    let (player, queue) = Player::new();
+    let stereo: Vec<f32> = (1..=400).flat_map(|i| [i as f32, -(i as f32)]).collect();
+    player.append(SamplesBuffer::new(
+        channel_count(2),
+        sample_rate(48_000),
+        stereo,
+    ));
+
+    let slot = Arc::new(DetachableFeedSlot::default());
+    let mut feed = DetachableFeed::new(queue, slot.clone());
+
+    // Advance past any initial filler silence into the stereo signal.
+    let mut first_left = None;
+    for _ in 0..1024 {
+        let sample = feed.next().unwrap();
+        if sample != 0.0 {
+            first_left = Some(sample);
+            break;
+        }
+    }
+    let first_left = first_left.expect("stereo source should yield non-zero left sample");
+    assert!(first_left > 0.0, "expected positive left sample");
+    let first_right = feed.next().unwrap();
+    assert_eq!(first_right, -first_left);
+
+    // Pause, let periodic_access apply the pause, and drop mid-frame (odd count).
+    player.pause();
+    let mut saw_silence = false;
+    for _ in 0..1024 {
+        let l = feed.next().unwrap();
+        let r = feed.next().unwrap();
+        if l == 0.0 && r == 0.0 {
+            saw_silence = true;
+            break;
+        }
+    }
+    assert!(saw_silence, "paused player should emit silence");
+    assert_eq!(feed.next(), Some(0.0));
+    drop(feed);
+
+    // The dropped feed must return the live queue aligned to channel 0.
+    let returned = slot.take_source().expect("queue should park into slot");
+    let mut resumed = DetachableFeed::new(returned, slot.clone());
+    player.play();
+    let mut resumed_pair = None;
+    for _ in 0..1024 {
+        let left = resumed.next().unwrap();
+        let right = resumed.next().unwrap();
+        if left != 0.0 || right != 0.0 {
+            resumed_pair = Some((left, right));
+            break;
+        }
+    }
+    let (left, right) = resumed_pair.expect("resumed queue should yield audio");
+    assert!(
+        left > 0.0 && right == -left,
+        "stereo L/R alignment must survive park/resume, got ({left}, {right})"
+    );
+    drop(slot);
+    drop(resumed);
+}
+
+#[test]
+fn non_asio_engine_releases_idle_and_paused_streams_cleanly() {
+    let Ok(mut engine) = RodioEngine::new(AudioOutputTarget::SystemDefault) else {
+        eprintln!("no audio device; skipping idle stream release test");
+        return;
+    };
+    assert!(
+        !engine.has_open_stream(),
+        "new non-ASIO engine should not keep an idle output stream open"
+    );
+
+    let file = tempfile::Builder::new().suffix(".wav").tempfile().unwrap();
+    std::fs::write(file.path(), STANDARD.decode(WAV).unwrap()).unwrap();
+    let audio = ResolvedAudio {
+        path: file.path().to_owned(),
+        file,
+        duration: None,
+        format: AudioFormat::Wav,
+        declared_bitrate: None,
+    };
+    let prepared = RodioEngine::decode(audio).unwrap();
+    engine.load(prepared, 0.0, false);
+    assert!(engine.has_open_stream());
+    let probe = engine.sink_probe();
+
+    assert!(engine.release_paused_stream());
+    assert!(!engine.has_open_stream());
+    assert!(engine.owns_probe(&probe));
+
+    engine.play();
+    assert!(engine.has_open_stream());
+    assert!(engine.owns_probe(&probe));
+
+    engine.stop();
+    assert!(!engine.has_open_stream());
+}

@@ -807,3 +807,46 @@ fn poll_progress_is_suppressed_while_background_ui_is_suspended_without_popout()
     assert!(!super::should_publish_progress_on_poll(true, false));
     assert!(super::should_publish_progress_on_poll(true, true));
 }
+
+#[test]
+fn paused_audio_stream_releases_only_after_idle_grace_without_pending_work() {
+    let start = std::time::Instant::now();
+    let before = start + Duration::from_secs(29);
+    let at_delay = start + Duration::from_secs(30);
+
+    assert!(!super::should_release_paused_stream(
+        PlaybackStatus::Paused,
+        true,
+        false,
+        Some(start),
+        before,
+    ));
+    assert!(super::should_release_paused_stream(
+        PlaybackStatus::Paused,
+        true,
+        false,
+        Some(start),
+        at_delay,
+    ));
+    assert!(!super::should_release_paused_stream(
+        PlaybackStatus::Paused,
+        true,
+        true,
+        Some(start),
+        at_delay,
+    ));
+    assert!(!super::should_release_paused_stream(
+        PlaybackStatus::Paused,
+        false,
+        false,
+        Some(start),
+        at_delay,
+    ));
+    assert!(!super::should_release_paused_stream(
+        PlaybackStatus::Playing,
+        true,
+        false,
+        Some(start),
+        at_delay,
+    ));
+}

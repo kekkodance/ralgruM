@@ -51,6 +51,7 @@ pub(crate) const SEEK_SLIDER_STEP: f32 = 0.01;
 pub(crate) const MAX_CONSECUTIVE_AUTO_SKIPS: usize = 5;
 const ACTIVE_POLL_INTERVAL: Duration = Duration::from_millis(250);
 const IDLE_POLL_INTERVAL: Duration = Duration::from_secs(2);
+const IDLE_AUDIO_RELEASE_DELAY: Duration = Duration::from_secs(30);
 
 pub(crate) const fn poll_interval_for_state(
     status: PlaybackStatus,
@@ -61,6 +62,20 @@ pub(crate) const fn poll_interval_for_state(
     } else {
         IDLE_POLL_INTERVAL
     }
+}
+
+pub(crate) fn should_release_paused_stream(
+    status: PlaybackStatus,
+    has_open_stream: bool,
+    has_pending_work: bool,
+    paused_since: Option<std::time::Instant>,
+    now: std::time::Instant,
+) -> bool {
+    status == PlaybackStatus::Paused
+        && has_open_stream
+        && !has_pending_work
+        && paused_since
+            .is_some_and(|since| now.saturating_duration_since(since) >= IDLE_AUDIO_RELEASE_DELAY)
 }
 
 pub(crate) const fn should_publish_progress_on_poll(
@@ -135,6 +150,7 @@ pub(crate) struct PlaybackModel {
     ai_warning_shown: bool,
     poll_wake: Arc<tokio::sync::Notify>,
     background_ui_suspended: bool,
+    paused_stream_since: Option<std::time::Instant>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -538,6 +554,7 @@ impl PlaybackModel {
             ai_warning_shown: false,
             poll_wake: Arc::new(tokio::sync::Notify::new()),
             background_ui_suspended: false,
+            paused_stream_since: None,
         };
         cx.subscribe(&volume_slider, |this, _, event: &SliderEvent, cx| {
             if let SliderEvent::Change(SliderValue::Single(volume)) = event {
@@ -618,12 +635,13 @@ impl PlaybackModel {
         self.cancel_user_fade();
     }
 
-    fn sync_transport_after_fade_cancel(&self) {
-        let Ok(engine) = &self.engine else {
+    fn sync_transport_after_fade_cancel(&mut self) {
+        let Ok(engine) = self.engine.as_mut() else {
             return;
         };
         match self.state.status {
             PlaybackStatus::Playing => {
+                self.paused_stream_since = None;
                 engine.reset_transport_gain(1.0);
                 engine.set_volume(effective_sink_gain(self.state.status, self.state.volume));
                 engine.set_playback_intent(true);
@@ -635,6 +653,7 @@ impl PlaybackModel {
                 pause_silently(|| engine.set_volume(0.0), || engine.pause());
             }
             _ => {
+                self.paused_stream_since = None;
                 engine.reset_transport_gain(1.0);
                 engine.set_volume(effective_sink_gain(self.state.status, self.state.volume));
             }
@@ -669,7 +688,8 @@ impl PlaybackModel {
     fn finish_user_toggle_immediately(&mut self, playing: bool, cx: &mut Context<Self>) {
         self.user_fade_task.take();
         self.user_fade_supervisor.cancel();
-        if let Ok(engine) = &self.engine {
+        self.paused_stream_since = None;
+        if let Ok(engine) = self.engine.as_mut() {
             engine.set_playback_intent(playing);
             if playing {
                 engine.reset_transport_gain(1.0);
@@ -685,6 +705,7 @@ impl PlaybackModel {
     }
 
     fn start_user_fade(&mut self, playing: bool, may_fade: bool, cx: &mut Context<Self>) {
+        self.paused_stream_since = None;
         let Some(probe) = self.engine.as_ref().ok().map(AudioEngine::sink_probe) else {
             return;
         };
@@ -697,7 +718,7 @@ impl PlaybackModel {
         let target_gain = if playing { 1.0 } else { 0.0 };
         let plan = self.user_fade_supervisor.begin();
         let generation = self.state.generation;
-        if let Ok(engine) = &self.engine {
+        if let Ok(engine) = self.engine.as_mut() {
             engine.set_transport_gain_target(target_gain);
             engine.set_playback_intent(playing);
             engine.set_volume(self.state.volume);
@@ -799,6 +820,7 @@ impl PlaybackModel {
     }
 
     fn start(&mut self, generation: u64, cx: &mut Context<Self>) {
+        self.paused_stream_since = None;
         self.poll_wake.notify_one();
         self.publish_progress(cx);
         let restoring_output = self
@@ -1307,6 +1329,7 @@ impl PlaybackModel {
     }
 
     fn request_seek(&mut self, position: Duration, cx: &mut Context<Self>) {
+        self.paused_stream_since = None;
         self.pending_output_resume = None;
         let position = position.min(self.state.duration);
         let (outcome, completion) = match self.engine.as_mut() {
@@ -1404,6 +1427,7 @@ impl PlaybackModel {
     }
 
     pub(crate) fn close(&mut self, cx: &mut Context<Self>) {
+        self.paused_stream_since = None;
         self.pending_output_resume = None;
         self.finish_deezer_listen(cx);
         self.cancel_user_fade();
@@ -1424,6 +1448,7 @@ impl PlaybackModel {
     }
 
     pub(crate) fn account_scope_changed(&mut self, cx: &mut Context<Self>) {
+        self.paused_stream_since = None;
         self.pending_output_resume = None;
         self.deezer_listen = None;
         self.cancel_user_fade();
@@ -1609,16 +1634,51 @@ impl PlaybackModel {
                     cx.notify();
                 }
                 if self.state.status == PlaybackStatus::Playing {
+                    self.paused_stream_since = None;
                     self.advance_standby(cx);
+                } else {
+                    self.maybe_release_idle_paused_stream();
                 }
                 self.publish_progress_on_poll(cx);
             }
             _ => {
+                self.paused_stream_since = None;
                 self.publish_progress_on_poll(cx);
                 if completed_audio_info {
                     cx.notify();
                 }
             }
+        }
+    }
+
+    fn maybe_release_idle_paused_stream(&mut self) {
+        let has_pending_work = self.pending_output_resume.is_some()
+            || self.pending_output_target.is_some()
+            || self.wake_stall_probe.is_some()
+            || self.user_fade_task.is_some()
+            || self.automation_task.is_some()
+            || self
+                .engine
+                .as_ref()
+                .is_ok_and(RodioEngine::has_pending_seek);
+        let has_open_stream = self.engine.as_ref().is_ok_and(AudioEngine::has_open_stream);
+        if self.state.status != PlaybackStatus::Paused || !has_open_stream || has_pending_work {
+            self.paused_stream_since = None;
+            return;
+        }
+        let now = std::time::Instant::now();
+        let since = *self.paused_stream_since.get_or_insert(now);
+        if should_release_paused_stream(
+            self.state.status,
+            has_open_stream,
+            has_pending_work,
+            Some(since),
+            now,
+        ) {
+            if let Ok(engine) = self.engine.as_mut() {
+                engine.release_paused_stream();
+            }
+            self.paused_stream_since = None;
         }
     }
 

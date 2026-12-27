@@ -73,11 +73,12 @@ impl PlaybackModel {
         self.automation.target_gain = target;
 
         if was_paused_by_automation && self.state.status == PlaybackStatus::Paused {
+            self.paused_stream_since = None;
             let _ = self.state.toggle();
             if let Some(session) = self.deezer_listen.as_mut() {
                 session.set_playing(true);
             }
-            if let Ok(engine) = &self.engine {
+            if let Ok(engine) = self.engine.as_mut() {
                 engine.set_volume(self.state.volume);
                 engine.play();
             }
