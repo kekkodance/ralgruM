@@ -806,8 +806,10 @@ impl RalgrumApp {
         crate::toast::set_global(cx, &toasts);
         let app_tooltip = cx.new(|_| AppTooltipOverlay::new());
         crate::app_tooltip::set_global(cx, &app_tooltip);
+        let playback_resolver = playback.read(cx).resolver();
         let downloads = cx.new(|_| {
             DownloadModel::new(account.clone(), runtime.clone())
+                .with_resolver(playback_resolver)
                 .with_cache(cache.clone())
                 .with_toasts(toasts.downgrade())
                 .with_settings(settings.clone())

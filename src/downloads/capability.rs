@@ -75,6 +75,12 @@ impl CapabilityProbeRegistry {
         }
     }
 
+    pub(crate) fn cancel(&mut self, key: &CapabilityKey) {
+        if let Some(handle) = self.tokens.remove(key) {
+            handle.token.cancel();
+        }
+    }
+
     pub(crate) fn cancel_all(&mut self) {
         for token in self.tokens.values() {
             token.token.cancel();

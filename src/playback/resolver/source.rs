@@ -148,26 +148,19 @@ impl StreamResolver {
                     .fetch_soundcloud_track(&track.id, soundcloud_token.as_ref(), &cancellation)
                     .await
                     .ok();
-                if let Some(track_json) = prefetched_track.as_ref()
-                    && (klickaud_before
-                        || soundcloud_track_is_go_plus_gated(track_json)
-                        || soundcloud_track_has_no_playable_transcoding(track_json))
+                let klickaud_preferred_over_native =
+                    prefetched_track.as_ref().is_some_and(|track_json| {
+                        klickaud_before
+                            || soundcloud_track_is_go_plus_gated(track_json)
+                            || soundcloud_track_has_no_playable_transcoding(track_json)
+                    });
+                if klickaud_preferred_over_native
+                    && let Some(source) = self.cached_playback_source(track).await
                 {
                     // Provider metadata can reveal the gate after the fetch;
-                    // check the cache again before starting the browser flow.
-                    if let Some(source) = self.cached_playback_source(track).await {
-                        return Ok(source);
-                    }
-                    match self
-                        .resolve_klickaud(track, track_json, &cancellation)
-                        .await
-                    {
-                        Ok(source) => return Ok(ResolvedSource::from_remote(source)),
-                        Err(error) if error == "Playback request cancelled" => {
-                            return Err(error);
-                        }
-                        Err(_) => {}
-                    }
+                    // reuse any complete cached variant before hitting remote
+                    // backends or browser verification.
+                    return Ok(source);
                 }
                 if track.downloadable
                     && let Some(token) = soundcloud_token.as_ref()
@@ -182,8 +175,10 @@ impl StreamResolver {
                 {
                     Ok(ResolvedSource::from_remote(source))
                 } else {
-                    let outcome = self
-                        .resolve_backend(
+                    let outcome = if klickaud_before {
+                        MediaResolveOutcome::Unavailable
+                    } else {
+                        self.resolve_backend(
                             track,
                             BackendProvider::SoundCloud,
                             backend.as_ref(),
@@ -193,7 +188,9 @@ impl StreamResolver {
                             &cancellation,
                             include_remote_size,
                         )
-                        .await;
+                        .await
+                    };
+                    let mut klickaud_attempted = false;
                     let normal = 'normal: {
                         match outcome {
                             MediaResolveOutcome::Source(source) => {
@@ -201,6 +198,23 @@ impl StreamResolver {
                             }
                             MediaResolveOutcome::Unavailable
                             | MediaResolveOutcome::FallbackToDirect(_) => {
+                                if klickaud_preferred_over_native
+                                    && let Some(track_json) = prefetched_track.as_ref()
+                                {
+                                    klickaud_attempted = true;
+                                    match self
+                                        .resolve_klickaud(track, track_json, &cancellation)
+                                        .await
+                                    {
+                                        Ok(source) => {
+                                            break 'normal Ok(ResolvedSource::from_remote(source));
+                                        }
+                                        Err(error) if error == "Playback request cancelled" => {
+                                            break 'normal Err(error);
+                                        }
+                                        Err(_) => {}
+                                    }
+                                }
                                 break 'normal self
                                     .resolve_soundcloud(
                                         &track.id,
@@ -222,12 +236,14 @@ impl StreamResolver {
                     };
                     // SoundCloud can list transcodings whose streaming
                     // endpoints reject this access context, so a native
-                    // failure falls back to klickaud before giving up.
+                    // failure falls back to klickaud before giving up unless
+                    // klickaud already ran above.
                     match normal {
                         Ok(source) => Ok(source),
                         Err(error)
                             if error == "Playback request cancelled"
-                                || cancellation.is_cancelled() =>
+                                || cancellation.is_cancelled()
+                                || klickaud_attempted =>
                         {
                             Err(error)
                         }
@@ -512,6 +528,33 @@ impl StreamResolver {
         include_remote_size: bool,
         capability_only: bool,
     ) -> Result<ResolvedSource, String> {
+        self.resolve_download_source_inner(
+            track,
+            deezer_arl,
+            soundcloud_token,
+            murglar,
+            variant,
+            cancellation,
+            include_remote_size,
+            capability_only,
+            None,
+        )
+        .await
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(super) async fn resolve_download_source_inner(
+        &self,
+        track: &PlaybackTrack,
+        deezer_arl: Option<DeezerArl>,
+        soundcloud_token: Option<SoundCloudToken>,
+        murglar: Option<MediaCredentials>,
+        variant: DownloadVariant,
+        cancellation: CancellationToken,
+        include_remote_size: bool,
+        capability_only: bool,
+        prefetched_soundcloud: Option<&tokio::sync::OnceCell<Option<Value>>>,
+    ) -> Result<ResolvedSource, String> {
         // The download action reuses a complete cached variant before it
         // resolves anything from the provider. A capability probe must report
         // that same variant, otherwise the menu can advertise a different
@@ -582,120 +625,130 @@ impl StreamResolver {
         // can lag behind the actual download endpoint, so the capability
         // probe must validate the path itself instead of trusting the
         // `downloadable` or `progressive` hints.
-        let prefetched_track = self
-            .fetch_soundcloud_track(&track.id, soundcloud_token.as_ref(), &cancellation)
-            .await
-            .ok();
+        if variant == DownloadVariant::Original {
+            let Some(token) = soundcloud_token.as_ref() else {
+                return Err("A SoundCloud account is required for the original file.".into());
+            };
+            return self
+                .resolve_soundcloud_original(
+                    &track.id,
+                    Some(token),
+                    &cancellation,
+                    include_remote_size,
+                )
+                .await
+                .map(ResolvedSource::from_remote);
+        }
+        let prefetched_track = match prefetched_soundcloud {
+            Some(cell) => cell
+                .get_or_init(|| async {
+                    self.fetch_soundcloud_track(&track.id, soundcloud_token.as_ref(), &cancellation)
+                        .await
+                        .ok()
+                })
+                .await
+                .clone(),
+            None => self
+                .fetch_soundcloud_track(&track.id, soundcloud_token.as_ref(), &cancellation)
+                .await
+                .ok(),
+        };
         let klickaud_before = self
             .klickaud_sources
             .lock()
             .is_ok_and(|sources| sources.contains(&track.id));
-        let go_plus_gated = prefetched_track.as_ref().is_some_and(|track_json| {
-            klickaud_before
-                || soundcloud_track_is_go_plus_gated(track_json)
+        let native_standard_unavailable = prefetched_track.as_ref().is_some_and(|track_json| {
+            soundcloud_track_is_go_plus_gated(track_json)
                 || soundcloud_track_has_no_playable_transcoding(track_json)
         });
-        if go_plus_gated && capability_only && variant == DownloadVariant::Standard {
-            // The capability probe must not run the klickaud flow (a full
-            // server-side decrypt on their infrastructure). The menu row is
-            // constructed statically; the real resolution happens on click.
-            // If klickaud already failed for this track this session, let
-            // the normal probe outcome stand instead.
-            let attempted_and_failed = self
-                .klickaud_failures
-                .lock()
-                .is_ok_and(|failures| failures.contains(&track.id));
-            if !attempted_and_failed {
-                return Ok(ResolvedSource::from_remote(klickaud_placeholder_source(
-                    track,
-                )));
-            }
-        }
-        if go_plus_gated
-            && matches!(variant, DownloadVariant::Standard | DownloadVariant::Best)
-            && !capability_only
-        {
-            // A gated track has no genuine standard stream, so the klickaud
-            // source shares the standard cache identity and a completed
-            // download is reused without re-running the flow.
-            let attempted = if let Some(cache) = self.cache.as_ref() {
-                cache
-                    .complete_download_variant(track, DownloadVariant::Standard, &cancellation)
-                    .await
-                    .is_some()
-            } else {
-                false
-            };
-            if !attempted
-                && let Some(track_json) = prefetched_track.as_ref()
-                && let Ok(source) = self
-                    .resolve_klickaud(track, track_json, &cancellation)
-                    .await
-            {
-                return Ok(ResolvedSource::from_remote(source));
-            }
-            self.record_klickaud_failure(track);
-        }
+        let go_plus_gated = klickaud_before || native_standard_unavailable;
         if matches!(
             variant,
-            DownloadVariant::Original | DownloadVariant::Murglar | DownloadVariant::Standard
+            DownloadVariant::Murglar | DownloadVariant::Standard
         ) {
             let source = match variant {
-                DownloadVariant::Original => {
-                    let Some(token) = soundcloud_token.as_ref() else {
-                        return Err(
-                            "A SoundCloud account is required for the original file.".into()
-                        );
-                    };
-                    self.resolve_soundcloud_original(
-                        &track.id,
-                        Some(token),
-                        &cancellation,
-                        include_remote_size,
-                    )
-                    .await
-                    .map(ResolvedSource::from_remote)
-                }
                 DownloadVariant::Murglar => {
                     self.resolve_soundcloud_backend_download(
                         track,
                         murglar.as_ref(),
+                        prefetched_track.as_ref(),
                         &cancellation,
                         include_remote_size,
                         capability_only,
                     )
                     .await
                 }
-                DownloadVariant::Standard => match self
-                    .resolve_soundcloud(
-                        &track.id,
-                        soundcloud_token.as_ref(),
-                        &cancellation,
-                        include_remote_size,
-                        soundcloud_download_prefers_hls(variant),
-                        prefetched_track.clone(),
-                    )
-                    .await
-                {
-                    Ok(source) => Ok(ResolvedSource::from_remote(source)),
-                    Err(error) if error == "Playback request cancelled" => Err(error),
-                    Err(error) => {
-                        // SoundCloud can list a native transcoding whose
-                        // endpoint rejects this access context; a dead
-                        // native standard stream falls back to klickaud. A
-                        // capability probe fabricates the row instead of
-                        // running the flow on their server.
-                        self.klickaud_standard_fallback(
-                            track,
-                            prefetched_track.as_ref(),
-                            capability_only,
+                DownloadVariant::Standard => {
+                    if go_plus_gated && capability_only {
+                        // The capability probe must not run the klickaud flow (a full
+                        // server-side decrypt on their infrastructure). The menu row is
+                        // constructed statically; the real resolution happens on click.
+                        // If klickaud is unsupported or already failed for this track,
+                        // do not advertise a fabricated row or a 30-second Go+ preview.
+                        let attempted_and_failed = self
+                            .klickaud_failures
+                            .lock()
+                            .is_ok_and(|failures| failures.contains(&track.id));
+                        if klickaud::is_klickaud_supported() && !attempted_and_failed {
+                            return Ok(ResolvedSource::from_remote(klickaud_placeholder_source(
+                                track,
+                            )));
+                        }
+                        if native_standard_unavailable {
+                            return Err(
+                                "No active stream link found for this SoundCloud track".into()
+                            );
+                        }
+                    }
+                    if go_plus_gated
+                        && !capability_only
+                        && let Some(track_json) = prefetched_track.as_ref()
+                    {
+                        match self
+                            .resolve_klickaud(track, track_json, &cancellation)
+                            .await
+                        {
+                            Ok(source) => return Ok(ResolvedSource::from_remote(source)),
+                            Err(error) if error == "Playback request cancelled" => {
+                                return Err(error);
+                            }
+                            Err(error) if native_standard_unavailable => {
+                                return Err(error);
+                            }
+                            Err(_) => {}
+                        }
+                    }
+                    match self
+                        .resolve_soundcloud(
+                            &track.id,
+                            soundcloud_token.as_ref(),
                             &cancellation,
-                            error,
+                            include_remote_size,
+                            soundcloud_download_prefers_hls(variant),
+                            prefetched_track.clone(),
                         )
                         .await
-                        .map(ResolvedSource::from_remote)
+                    {
+                        Ok(source) => Ok(ResolvedSource::from_remote(source)),
+                        Err(error) if error == "Playback request cancelled" => Err(error),
+                        Err(error) => {
+                            // SoundCloud can list a native transcoding whose
+                            // endpoint rejects this access context; a dead
+                            // native standard stream falls back to klickaud. A
+                            // capability probe fabricates the row instead of
+                            // running the flow on their server.
+                            self.klickaud_standard_fallback(
+                                track,
+                                prefetched_track.as_ref(),
+                                capability_only,
+                                &cancellation,
+                                error,
+                            )
+                            .await
+                            .map(ResolvedSource::from_remote)
+                        }
                     }
-                },
+                }
                 _ => unreachable!(),
             }?;
             return Ok(source);
@@ -707,9 +760,12 @@ impl StreamResolver {
             soundcloud_token.is_some(),
             murglar.is_some(),
         );
-        if order.is_empty() {
+        if order.is_empty()
+            && !(go_plus_gated && !capability_only && variant == DownloadVariant::Best)
+        {
             return Err("The selected download format is unavailable for this track.".into());
         }
+        let mut klickaud_tried = false;
         for selected in order {
             let result = match selected {
                 DownloadVariant::Original => self
@@ -725,6 +781,7 @@ impl StreamResolver {
                     self.resolve_soundcloud_backend_download(
                         track,
                         murglar.as_ref(),
+                        prefetched_track.as_ref(),
                         &cancellation,
                         include_remote_size,
                         capability_only,
@@ -736,15 +793,16 @@ impl StreamResolver {
                         && !capability_only
                         && let Some(track_json) = prefetched_track.as_ref()
                     {
+                        klickaud_tried = true;
                         match self
                             .resolve_klickaud(track, track_json, &cancellation)
                             .await
                         {
                             Ok(source) => Ok(ResolvedSource::from_remote(source)),
                             Err(error) if error == "Playback request cancelled" => Err(error),
-                            Err(_) => {
-                                self.record_klickaud_failure(track);
-                                self.resolve_soundcloud(
+                            Err(error) if native_standard_unavailable => Err(error),
+                            Err(_) => self
+                                .resolve_soundcloud(
                                     &track.id,
                                     None,
                                     &cancellation,
@@ -753,8 +811,7 @@ impl StreamResolver {
                                     prefetched_track.clone(),
                                 )
                                 .await
-                                .map(ResolvedSource::from_remote)
-                            }
+                                .map(ResolvedSource::from_remote),
                         }
                     } else {
                         match self
@@ -770,8 +827,9 @@ impl StreamResolver {
                         {
                             Ok(source) => Ok(ResolvedSource::from_remote(source)),
                             Err(error) if error == "Playback request cancelled" => Err(error),
-                            Err(error) => self
-                                .klickaud_standard_fallback(
+                            Err(error) => {
+                                klickaud_tried = true;
+                                self.klickaud_standard_fallback(
                                     track,
                                     prefetched_track.as_ref(),
                                     capability_only,
@@ -779,7 +837,8 @@ impl StreamResolver {
                                     error,
                                 )
                                 .await
-                                .map(ResolvedSource::from_remote),
+                                .map(ResolvedSource::from_remote)
+                            }
                         }
                     }
                 }
@@ -794,6 +853,21 @@ impl StreamResolver {
                 Ok(source) => {
                     return Ok(source);
                 }
+                Err(error) if error == "Playback request cancelled" => return Err(error),
+                Err(_) => {}
+            }
+        }
+        if variant == DownloadVariant::Best
+            && go_plus_gated
+            && !capability_only
+            && !klickaud_tried
+            && let Some(track_json) = prefetched_track.as_ref()
+        {
+            match self
+                .resolve_klickaud(track, track_json, &cancellation)
+                .await
+            {
+                Ok(source) => return Ok(ResolvedSource::from_remote(source)),
                 Err(error) if error == "Playback request cancelled" => return Err(error),
                 Err(_) => {}
             }
@@ -888,11 +962,13 @@ impl StreamResolver {
         // row. Candidates are started together, while the shared provider
         // gate still spaces their provider requests and preserves the retry
         // budget.
+        let prefetched_soundcloud = tokio::sync::OnceCell::<Option<Value>>::new();
         let results = join_all(variants.iter().copied().map(|variant| {
             let cancellation = cancellation.clone();
             let deezer_arl = deezer_arl.clone();
             let soundcloud_token = soundcloud_token.clone();
             let murglar = murglar.clone();
+            let prefetched_soundcloud = &prefetched_soundcloud;
             async move {
                 let _direct_deezer_permit =
                     if track.provider == PlaybackProvider::Deezer && deezer_arl.is_some() {
@@ -900,7 +976,7 @@ impl StreamResolver {
                     } else {
                         None
                     };
-                self.resolve_download_source_with_size(
+                self.resolve_download_source_inner(
                     track,
                     deezer_arl,
                     soundcloud_token,
@@ -909,6 +985,7 @@ impl StreamResolver {
                     cancellation,
                     false,
                     true,
+                    Some(prefetched_soundcloud),
                 )
                 .await
             }

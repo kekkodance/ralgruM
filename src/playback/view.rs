@@ -1471,6 +1471,10 @@ impl PlaybackModel {
         cx.notify();
     }
 
+    pub(crate) fn resolver(&self) -> Result<StreamResolver, String> {
+        self.resolver.clone()
+    }
+
     pub(crate) fn set_background_ui_suspended(&mut self, suspended: bool, cx: &mut Context<Self>) {
         if self.background_ui_suspended == suspended {
             return;

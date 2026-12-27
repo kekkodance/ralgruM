@@ -631,3 +631,104 @@ fn progress_pump_applies_the_newest_tick_of_a_throttled_burst(cx: &mut TestAppCo
         );
     });
 }
+
+#[gpui::test]
+fn with_cache_wires_audio_cache_into_download_resolver(cx: &mut TestAppContext) {
+    let runtime = Arc::new(Runtime::new().unwrap());
+    let temp = tempdir().unwrap();
+    let cache = AudioCache::new(temp.path().into(), 8);
+    let mut track = soundcloud_track();
+    track.id = "1936014746".into();
+    track.duration = Duration::from_secs(30);
+    track.downloadable = false;
+    let flac_key = "soundcloud:1936014746:murglar:flac:FLAC";
+    let flac_bytes = vec![0x33_u8; 256_000];
+    let flac_total = flac_bytes.len() as u64;
+    let standard_key = "soundcloud:1936014746:standard:m4a:M4A/MP4 AAC";
+    let standard_bytes = vec![0x5a_u8; 605_000];
+    let standard_total = standard_bytes.len() as u64;
+    runtime.block_on(async {
+        let flac_path = cache.block_path(flac_key, flac_total, 0, flac_total - 1);
+        cache
+            .write(&flac_path, &flac_bytes, cache.generation())
+            .await;
+        cache
+            .remember_track(&track, flac_key, Some(flac_total))
+            .await;
+
+        let standard_path = cache.block_path(standard_key, standard_total, 0, standard_total - 1);
+        cache
+            .write(&standard_path, &standard_bytes, cache.generation())
+            .await;
+        cache
+            .remember_track(&track, standard_key, Some(standard_total))
+            .await;
+    });
+
+    let account = error_account(cx);
+    let model = cx.new(|_| DownloadModel::new(account, runtime.clone()).with_cache(cache));
+    let resolver = model.read_with(cx, |model, _| model.resolver.clone().unwrap());
+    let choices = runtime
+        .block_on(resolver.probe_download_capabilities(
+            &track,
+            None,
+            None,
+            Some(crate::murglar_backend::test_media_credentials()),
+            CancellationToken::new(),
+        ))
+        .expect("with_cache must expose cached variants to the download resolver");
+    assert_eq!(choices.len(), 2);
+    assert_eq!(choices[0].variant, DownloadVariant::Murglar);
+    assert_eq!(choices[0].label, "FLAC");
+    assert_eq!(choices[0].detail, "Lossless quality");
+    assert_eq!(choices[1].variant, DownloadVariant::Standard);
+    assert_eq!(choices[1].label, "AAC 160 kbps");
+    assert_eq!(choices[1].detail, "Standard quality");
+}
+
+#[gpui::test]
+fn failed_download_invalidates_cached_capabilities_for_track(cx: &mut TestAppContext) {
+    let account = error_account(cx);
+    let track = soundcloud_track();
+    let scope = account.read_with(cx, |account, _| account.credential_generation());
+    let key = CapabilityKey::new(&track, scope);
+    let model = cx.new(|_| {
+        let mut model = DownloadModel::new(account, Arc::new(Runtime::new().unwrap()));
+        let mut job = quality_job();
+        job.status = DownloadStatus::Resolving;
+        model.jobs.push(job);
+        model.next_id = 1;
+        model.active = Some((0, 1, CancellationToken::new()));
+        model.capabilities.finish(
+            key.clone(),
+            vec![crate::playback::DownloadChoice {
+                variant: DownloadVariant::Standard,
+                label: "MP3 128 kbps".into(),
+                detail: "Standard quality".into(),
+            }],
+        );
+        model
+    });
+
+    let events = Arc::new(std::sync::Mutex::new(Vec::<CapabilityChanged>::new()));
+    let observed = events.clone();
+    let _subscription = cx.update(|cx| {
+        cx.subscribe(&model, move |_, event: &CapabilityChanged, _| {
+            observed.lock().unwrap().push(event.clone());
+        })
+    });
+
+    model.update(cx, |model, cx| {
+        model.finish(
+            1,
+            0,
+            DownloadStatus::Failed("KlickAud download request failed (403).".into()),
+            cx,
+        );
+        assert_eq!(model.capabilities.state(&key), None);
+    });
+    cx.run_until_parked();
+
+    let events = events.lock().unwrap();
+    assert_eq!(events.as_slice(), &[CapabilityChanged { key, state: None }]);
+}

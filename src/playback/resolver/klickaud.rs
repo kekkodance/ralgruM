@@ -18,6 +18,10 @@ pub(crate) fn preview_verification_if_requested() -> Result<(), String> {
     browser::preview_verification_if_requested()
 }
 
+pub(super) const fn is_klickaud_supported() -> bool {
+    cfg!(windows)
+}
+
 impl StreamResolver {
     /// Resolves a Go+ gated SoundCloud track through klickaud. Any failure is
     /// returned as an error string the caller treats as "fall through to the
@@ -31,7 +35,17 @@ impl StreamResolver {
         if cancellation.is_cancelled() {
             return Err("Playback request cancelled".into());
         }
-        let web_url = klickaud_track_url(track, track_json)?;
+        if !is_klickaud_supported() {
+            self.record_klickaud_failure(track);
+            return Err("KlickAud resolution requires the Windows WebView2 runtime.".to_owned());
+        }
+        let web_url = match klickaud_track_url(track, track_json) {
+            Ok(url) => url,
+            Err(error) => {
+                self.record_klickaud_failure(track);
+                return Err(error);
+            }
+        };
         let mut last_error = String::new();
         for attempt in 0..FLOW_ATTEMPTS {
             if attempt > 0 {
@@ -51,6 +65,9 @@ impl StreamResolver {
                     if let Ok(mut sources) = self.klickaud_sources.lock() {
                         sources.insert(track.id.clone());
                     }
+                    if let Ok(mut failures) = self.klickaud_failures.lock() {
+                        failures.remove(&track.id);
+                    }
                     return Ok(klickaud_remote_audio(track, download_url, cookies));
                 }
                 Err(error) => {
@@ -68,6 +85,7 @@ impl StreamResolver {
                 }
             }
         }
+        self.record_klickaud_failure(track);
         Err(last_error)
     }
 
@@ -82,7 +100,7 @@ impl StreamResolver {
     /// Last-resort standard download after the native SoundCloud stream
     /// failed. A real click resolves through klickaud; a capability probe
     /// fabricates the menu row instead of running the flow on their server.
-    /// The original error surfaces when klickaud cannot help either.
+    /// The original error surfaces when klickaud cannot be attempted.
     pub(super) async fn klickaud_standard_fallback(
         &self,
         track: &super::PlaybackTrack,
@@ -91,6 +109,9 @@ impl StreamResolver {
         cancellation: &CancellationToken,
         native_error: String,
     ) -> Result<RemoteAudio, String> {
+        if !is_klickaud_supported() {
+            return Err(native_error);
+        }
         let attempted_and_failed = self
             .klickaud_failures
             .lock()
@@ -99,14 +120,14 @@ impl StreamResolver {
             return Err(native_error);
         }
         if capability_only {
-            return Ok(klickaud_placeholder_source(track));
+            return if track_json.is_some() {
+                Ok(klickaud_placeholder_source(track))
+            } else {
+                Err(native_error)
+            };
         }
         match track_json.map(|track_json| self.resolve_klickaud(track, track_json, cancellation)) {
-            Some(result) => match result.await {
-                Ok(source) => Ok(source),
-                Err(error) if error == "Playback request cancelled" => Err(error),
-                Err(_) => Err(native_error),
-            },
+            Some(result) => result.await,
             None => Err(native_error),
         }
     }

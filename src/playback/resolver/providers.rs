@@ -993,6 +993,7 @@ impl StreamResolver {
         &self,
         track: &PlaybackTrack,
         credentials: Option<&MediaCredentials>,
+        authoritative: Option<&Value>,
         cancellation: &CancellationToken,
         include_remote_size: bool,
         capability_only: bool,
@@ -1003,7 +1004,7 @@ impl StreamResolver {
         let request = Self::backend_request(
             track,
             BackendProvider::SoundCloud,
-            None,
+            authoritative,
             true,
             None,
             include_remote_size,

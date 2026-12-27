@@ -196,7 +196,18 @@ impl DownloadModel {
         self
     }
 
+    pub(crate) fn with_resolver(mut self, resolver: Result<StreamResolver, String>) -> Self {
+        self.resolver = match (resolver, self.cache.as_ref()) {
+            (Ok(resolver), Some(cache)) => Ok(resolver.with_cache(cache.clone())),
+            (resolver, _) => resolver,
+        };
+        self
+    }
+
     pub(crate) fn with_cache(mut self, cache: AudioCache) -> Self {
+        self.resolver = self
+            .resolver
+            .map(|resolver| resolver.with_cache(cache.clone()));
         self.cache = Some(cache);
         self
     }
@@ -1154,6 +1165,16 @@ impl DownloadModel {
     fn job_mut(&mut self, id: u64) -> Option<&mut DownloadJob> {
         self.jobs.iter_mut().find(|job| job.id == id)
     }
+    fn invalidate_capabilities_for_track(&mut self, track: &PlaybackTrack, cx: &mut Context<Self>) {
+        let key = CapabilityKey::new(track, self.account.read(cx).credential_generation());
+        self.capability_cancellations.cancel(&key);
+        self.capability_tasks.remove(&key);
+        if self.capabilities.state(&key).is_some() {
+            self.capabilities.remove(&key);
+            cx.emit(CapabilityChanged { key, state: None });
+        }
+    }
+
     fn finish(&mut self, id: u64, generation: u64, status: DownloadStatus, cx: &mut Context<Self>) {
         if self.accepts(id, generation) {
             let unread = matches!(
@@ -1163,11 +1184,17 @@ impl DownloadModel {
                     | DownloadStatus::Failed(_)
                     | DownloadStatus::Cancelled
             );
+            let failed_track = matches!(status, DownloadStatus::Failed(_))
+                .then(|| self.job(id).map(|job| job.track.clone()))
+                .flatten();
             let job = self.job_mut(id).unwrap();
             job.status = status.clone();
             job.unread = unread;
             job.file = None;
             self.active = None;
+            if let Some(track) = failed_track {
+                self.invalidate_capabilities_for_track(&track, cx);
+            }
             self.record_outcome(id, &status, cx);
             self.start_next(cx);
             self.invalidate_file_stat(id, cx);

@@ -2547,3 +2547,158 @@ fn media_headers_carry_referer_and_session_cookies() {
     assert!(bare.headers().get(reqwest::header::REFERER).is_none());
     assert!(bare.headers().get(reqwest::header::COOKIE).is_none());
 }
+
+#[tokio::test]
+async fn cached_murglar_flac_capability_reports_lossless_flac() {
+    let track = PlaybackTrack {
+        provider: PlaybackProvider::SoundCloud,
+        id: "1936014746".into(),
+        title: "untitled 143 dj tool".into(),
+        artist: "Former Hero".into(),
+        album: String::new(),
+        album_id: String::new(),
+        release_date: String::new(),
+        artists: Vec::new(),
+        artwork: String::new(),
+        duration: Duration::from_secs(88),
+        downloadable: false,
+        progressive: false,
+        explicit: false,
+        ai_generated: false,
+        go_plus: false,
+        service_url: "https://soundcloud.com/formerhero/untitled-143-dj-tool".into(),
+    };
+    let temp = tempfile::tempdir().unwrap();
+    let cache = AudioCache::new(temp.path().into(), 8);
+    let key = "soundcloud:1936014746:murglar:flac:FLAC";
+    let bytes = vec![0x42_u8; 256_000];
+    let total = bytes.len() as u64;
+    cache_bytes(&cache, key, total, &bytes, cache.generation(), None).await;
+    cache.remember_track(&track, key, Some(total)).await;
+
+    let resolver = StreamResolver::new().unwrap().with_cache(cache);
+    let choices = resolver
+        .probe_download_capabilities_inner(
+            &track,
+            None,
+            None,
+            None,
+            vec![DownloadVariant::Murglar],
+            CancellationToken::new(),
+        )
+        .await
+        .expect("cached murglar capability probe");
+
+    assert_eq!(choices.len(), 1);
+    assert_eq!(choices[0].variant, DownloadVariant::Murglar);
+    assert_eq!(choices[0].label, "FLAC");
+    assert_eq!(choices[0].detail, "Lossless quality");
+}
+
+#[tokio::test]
+async fn failed_klickaud_track_omits_placeholder_and_snip_from_standard_probe() {
+    let track = PlaybackTrack {
+        provider: PlaybackProvider::SoundCloud,
+        id: "1936014746".into(),
+        title: "untitled 143 dj tool".into(),
+        artist: "Former Hero".into(),
+        album: String::new(),
+        album_id: String::new(),
+        release_date: String::new(),
+        artists: Vec::new(),
+        artwork: String::new(),
+        duration: Duration::from_secs(88),
+        downloadable: false,
+        progressive: false,
+        explicit: false,
+        ai_generated: false,
+        go_plus: false,
+        service_url: String::new(),
+    };
+    let resolver = StreamResolver::new().unwrap();
+    let encrypted_only = json!({
+        "id": 1_936_014_746_u64,
+        "policy": "MONETIZE",
+        "media": {"transcodings": [
+            {"format": {"protocol": "cbc-encrypted-hls", "mime_type": "audio/mp4"}, "preset": "aac_160k", "url": "https://api-v2.soundcloud.com/x"},
+        ]},
+    });
+    let prefetched = tokio::sync::OnceCell::new_with(Some(Some(encrypted_only)));
+
+    // Downloading Standard without a valid permalink fails klickaud cleanly
+    // instead of falling through to the misleading native error, and records
+    // the track failure so subsequent probes omit the placeholder row.
+    let download_error = resolver
+        .resolve_download_source_inner(
+            &track,
+            None,
+            None,
+            None,
+            DownloadVariant::Standard,
+            CancellationToken::new(),
+            false,
+            false,
+            Some(&prefetched),
+        )
+        .await
+        .err()
+        .expect("encrypted-only download without valid klickaud URL must fail");
+    assert_ne!(
+        download_error,
+        "No active stream link found for this SoundCloud track"
+    );
+
+    let probe_error = resolver
+        .resolve_download_source_inner(
+            &track,
+            None,
+            None,
+            None,
+            DownloadVariant::Standard,
+            CancellationToken::new(),
+            false,
+            true,
+            Some(&prefetched),
+        )
+        .await
+        .err()
+        .expect("failed klickaud track must not fabricate a standard row");
+    assert_eq!(
+        probe_error,
+        "No active stream link found for this SoundCloud track"
+    );
+    assert!(is_expected_capability_absence(
+        DownloadVariant::Standard,
+        &probe_error
+    ));
+
+    // A Go+ SNIP track whose klickaud resolution failed must also report
+    // absence instead of falling through to a 30-second preview stream.
+    let snipped_track = json!({
+        "id": 1_936_014_746_u64,
+        "policy": "SNIP",
+        "media": {"transcodings": [
+            {"snipped": true, "format": {"protocol": "progressive", "mime_type": "audio/mpeg"}, "preset": "mp3_1_0", "url": "https://api-v2.soundcloud.com/x"},
+        ]},
+    });
+    let snipped_prefetched = tokio::sync::OnceCell::new_with(Some(Some(snipped_track)));
+    let snipped_probe_error = resolver
+        .resolve_download_source_inner(
+            &track,
+            None,
+            None,
+            None,
+            DownloadVariant::Standard,
+            CancellationToken::new(),
+            false,
+            true,
+            Some(&snipped_prefetched),
+        )
+        .await
+        .err()
+        .expect("snipped Go+ track must not advertise preview audio after klickaud failure");
+    assert_eq!(
+        snipped_probe_error,
+        "No active stream link found for this SoundCloud track"
+    );
+}
