@@ -17,6 +17,10 @@ inputs:
     description: Whether mr-boxington saves the GitHub cache after workflow_dispatch runs.
     required: false
     default: 'false'
+  install-packaging-deps:
+    description: Whether to install runtime packages only needed when packaging the AppImage.
+    required: false
+    default: 'true'
 runs:
   using: composite
   steps:
@@ -33,15 +37,16 @@ runs:
       uses: actions/cache/restore@v6
       with:
         path: ${{ runner.temp }}/apt-archives
-        key: apt-${{ runner.os }}-${{ runner.arch }}-${{ steps.apt-cache-week.outputs.week }}-${{ hashFiles('.github/actions/setup-linux/action.yml') }}
+        key: apt-${{ runner.os }}-${{ runner.arch }}-${{ inputs.install-packaging-deps }}-${{ steps.apt-cache-week.outputs.week }}-${{ hashFiles('.github/actions/setup-linux/action.yml') }}
         restore-keys: |
-          apt-${{ runner.os }}-${{ runner.arch }}-${{ steps.apt-cache-week.outputs.week }}-
-          apt-${{ runner.os }}-${{ runner.arch }}-
+          apt-${{ runner.os }}-${{ runner.arch }}-${{ inputs.install-packaging-deps }}-${{ steps.apt-cache-week.outputs.week }}-
+          apt-${{ runner.os }}-${{ runner.arch }}-${{ inputs.install-packaging-deps }}-
 
     - name: Install Linux build dependencies
       shell: bash
       env:
         APT_ARCHIVES: ${{ runner.temp }}/apt-archives
+        INSTALL_PACKAGING_DEPS: ${{ inputs.install-packaging-deps }}
       run: |
         set -euo pipefail
         mkdir -p "$APT_ARCHIVES"
@@ -49,35 +54,42 @@ runs:
           sudo cp --update=none "$APT_ARCHIVES"/*.deb /var/cache/apt/archives/
         fi
         sudo apt-get update
-        # glib-networking provides the GIO GnuTLS module that the AppImage
-        # bundles for WebKit sign-in.
+        packages=(
+          libasound2-dev
+          libdbus-1-dev
+          libgtk-3-dev
+          libayatana-appindicator3-1
+          libwebkit2gtk-4.1-dev
+          libxkbcommon-dev
+          libxkbcommon-x11-dev
+          libwayland-dev
+          libxcb1-dev
+          libxrandr-dev
+          libxi-dev
+          libxcursor-dev
+          libxdamage-dev
+          libxinerama-dev
+          libgbm-dev
+          libdrm-dev
+          libegl-dev
+          libvulkan-dev
+          pkg-config
+          lld
+        )
+        if [ "$INSTALL_PACKAGING_DEPS" = "true" ]; then
+          # glib-networking, GStreamer plugins, desktop-file-utils, and zsync
+          # are only needed when bundling and validating the AppImage.
+          packages+=(
+            glib-networking
+            gstreamer1.0-plugins-base
+            gstreamer1.0-plugins-good
+            desktop-file-utils
+            zsync
+          )
+        fi
         sudo apt-get install -y --no-install-recommends \
           -o APT::Keep-Downloaded-Packages=true \
-          libasound2-dev \
-          libdbus-1-dev \
-          libgtk-3-dev \
-          libayatana-appindicator3-1 \
-          libwebkit2gtk-4.1-dev \
-          glib-networking \
-          gstreamer1.0-plugins-base \
-          gstreamer1.0-plugins-good \
-          libxkbcommon-dev \
-          libxkbcommon-x11-dev \
-          libwayland-dev \
-          libxcb1-dev \
-          libxrandr-dev \
-          libxi-dev \
-          libxcursor-dev \
-          libxdamage-dev \
-          libxinerama-dev \
-          libgbm-dev \
-          libdrm-dev \
-          libegl-dev \
-          libvulkan-dev \
-          pkg-config \
-          lld \
-          desktop-file-utils \
-          zsync
+          "${packages[@]}"
         cp --update=none /var/cache/apt/archives/*.deb "$APT_ARCHIVES"/ 2>/dev/null || true
 
     - name: Save apt package cache
@@ -114,4 +126,5 @@ runs:
       uses: jdx/mr-boxington-action@v1
       with:
         cache-key-suffix: ${{ inputs.cache-key }}
+        incremental: 'false'
         save-on-workflow-dispatch: ${{ inputs.save-on-workflow-dispatch }}

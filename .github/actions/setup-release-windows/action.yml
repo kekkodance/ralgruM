@@ -70,6 +70,7 @@ runs:
       uses: jdx/mr-boxington-action@v1
       with:
         cache-key-suffix: ${{ inputs.cache-key }}
+        incremental: 'false'
         save-on-workflow-dispatch: 'true'
 
     - name: Update Cargo package version

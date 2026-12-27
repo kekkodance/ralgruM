@@ -74,6 +74,7 @@ jobs:
         uses: jdx/mr-boxington-action@v1
         with:
           cache-key-suffix: stub-windows
+          incremental: 'false'
           save-on-workflow-dispatch: 'true'
 
       - name: Check formatting
@@ -119,6 +120,7 @@ jobs:
           cache-key: stub-${{ matrix.target }}
           cache-save-if: ${{ github.ref == 'refs/heads/main' }}
           save-on-workflow-dispatch: 'true'
+          install-packaging-deps: 'false'
 
       - name: Check formatting
         run: cargo fmt --package ralgrum-gpui -- --check

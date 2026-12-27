@@ -139,6 +139,7 @@ jobs:
         uses: jdx/mr-boxington-action@v1
         with:
           cache-key-suffix: full-windows
+          incremental: 'false'
           save-on-workflow-dispatch: 'true'
 
       - name: Test the full application with the private backend
