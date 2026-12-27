@@ -1,6 +1,7 @@
 use std::{
     collections::{HashMap, VecDeque},
     fs,
+    io::Cursor,
     path::{Path, PathBuf},
     sync::{
         Arc, Mutex,
@@ -14,6 +15,7 @@ use gpui::{
     App, AppContext, Asset, AssetLogger, Entity, Global, Image, ImageAssetLoader, ImageCache,
     ImageCacheError, ImageFormat, RenderImage, Resource, SvgRenderer, Task, WeakEntity, Window,
 };
+use image::{DynamicImage, Frame, ImageReader, imageops::FilterType};
 use reqwest::Client;
 use sha2::{Digest, Sha256};
 use tokio::{runtime::Runtime, sync::Semaphore, task::AbortHandle};
@@ -22,6 +24,10 @@ use tokio_util::sync::CancellationToken;
 const ARTWORK_CACHE_DIR: &str = "artwork-v1";
 const ARTWORK_CACHE_LIMIT_BYTES: u64 = 256 * 1024 * 1024;
 const ARTWORK_MAX_BYTES: u64 = 16 * 1024 * 1024;
+// Covers render at up to ~170 logical px (340 physical px at 2x DPI). Capping
+// decoded textures to 384 px keeps artwork sharp at HiDPI while shrinking RAM
+// and GPU atlas usage across 500x500 provider covers and large local images.
+const MAX_DECODED_ARTWORK_DIM: u32 = 384;
 const ARTWORK_DOWNLOAD_LIMIT: usize = 8;
 const ARTWORK_PRUNE_INTERVAL: Duration = Duration::from_secs(30);
 // Search can keep several 64-card carousels mounted at once. The cache must
@@ -483,15 +489,67 @@ async fn decode_artwork(
     bytes: Vec<u8>,
 ) -> Result<Arc<RenderImage>, ImageCacheError> {
     runtime
-        .spawn_blocking(move || {
-            let format = supported_image_format(&bytes)
-                .ok_or_else(|| image_error("artwork response is not a supported image"))?;
-            Image::from_bytes(format, bytes)
-                .to_image_data(svg_renderer)
-                .map_err(|error| ImageCacheError::Other(Arc::new(error)))
-        })
+        .spawn_blocking(move || decode_artwork_bytes(bytes, svg_renderer))
         .await
         .map_err(|_| image_error("artwork image decoder stopped unexpectedly"))?
+}
+
+fn decode_artwork_bytes(
+    bytes: Vec<u8>,
+    svg_renderer: SvgRenderer,
+) -> Result<Arc<RenderImage>, ImageCacheError> {
+    let format = supported_image_format(&bytes)
+        .ok_or_else(|| image_error("artwork response is not a supported image"))?;
+    match format {
+        ImageFormat::Jpeg => decode_static_artwork_bytes(&bytes, image::ImageFormat::Jpeg),
+        ImageFormat::Png => decode_static_artwork_bytes(&bytes, image::ImageFormat::Png),
+        ImageFormat::Webp => {
+            let webp = image::codecs::webp::WebPDecoder::new(Cursor::new(&bytes))
+                .map_err(|error| image_error(format!("creating artwork decoder: {error}")))?;
+            if webp.has_animation() {
+                return Image::from_bytes(format, bytes)
+                    .to_image_data(svg_renderer)
+                    .map_err(|error| ImageCacheError::Other(Arc::new(error)));
+            }
+            decode_static_artwork_from_decoder(webp)
+        }
+        _ => Image::from_bytes(format, bytes)
+            .to_image_data(svg_renderer)
+            .map_err(|error| ImageCacheError::Other(Arc::new(error))),
+    }
+}
+
+fn decode_static_artwork_bytes(
+    bytes: &[u8],
+    format: image::ImageFormat,
+) -> Result<Arc<RenderImage>, ImageCacheError> {
+    let decoder = ImageReader::with_format(Cursor::new(bytes), format)
+        .into_decoder()
+        .map_err(|error| image_error(format!("creating artwork decoder: {error}")))?;
+    decode_static_artwork_from_decoder(decoder)
+}
+
+fn decode_static_artwork_from_decoder(
+    mut decoder: impl image::ImageDecoder,
+) -> Result<Arc<RenderImage>, ImageCacheError> {
+    let orientation = decoder
+        .orientation()
+        .map_err(|error| image_error(format!("reading artwork orientation: {error}")))?;
+    let mut decoded = DynamicImage::from_decoder(decoder)
+        .map_err(|error| image_error(format!("decoding artwork image: {error}")))?;
+    decoded.apply_orientation(orientation);
+    if decoded.width() > MAX_DECODED_ARTWORK_DIM || decoded.height() > MAX_DECODED_ARTWORK_DIM {
+        decoded = decoded.resize(
+            MAX_DECODED_ARTWORK_DIM,
+            MAX_DECODED_ARTWORK_DIM,
+            FilterType::CatmullRom,
+        );
+    }
+    let mut data = decoded.into_rgba8();
+    for pixel in data.as_chunks_mut::<4>().0 {
+        pixel.swap(0, 2);
+    }
+    Ok(Arc::new(RenderImage::new([Frame::new(data)])))
 }
 
 async fn persist_artwork(
@@ -975,5 +1033,38 @@ mod tests {
             assert!(ARTWORK_GAMESCOPE_INACTIVE_CACHE_LIMIT < ARTWORK_GAMESCOPE_MEMORY_CACHE_LIMIT);
             assert!(ARTWORK_GAMESCOPE_MEMORY_CACHE_LIMIT < ARTWORK_MEMORY_CACHE_LIMIT);
         }
+    }
+
+    #[test]
+    fn decode_static_artwork_caps_oversized_images_and_swizzles_bgra() {
+        let mut oversized = image::RgbaImage::new(800, 400);
+        for pixel in oversized.pixels_mut() {
+            *pixel = image::Rgba([0x12, 0x34, 0x56, 0xff]);
+        }
+        let mut png = Cursor::new(Vec::new());
+        DynamicImage::ImageRgba8(oversized)
+            .write_to(&mut png, image::ImageFormat::Png)
+            .unwrap();
+
+        let render = decode_static_artwork_bytes(png.get_ref(), image::ImageFormat::Png).unwrap();
+        let size = render.size(0);
+        assert_eq!(size.width.0, MAX_DECODED_ARTWORK_DIM as i32);
+        assert_eq!(size.height.0, (MAX_DECODED_ARTWORK_DIM / 2) as i32);
+        let bytes = render.as_bytes(0).unwrap();
+        assert_eq!(&bytes[..4], &[0x56, 0x34, 0x12, 0xff]);
+    }
+
+    #[test]
+    fn decode_static_artwork_keeps_small_images_at_native_size() {
+        let small = image::RgbaImage::from_pixel(128, 96, image::Rgba([0xaa, 0xbb, 0xcc, 0xff]));
+        let mut png = Cursor::new(Vec::new());
+        DynamicImage::ImageRgba8(small)
+            .write_to(&mut png, image::ImageFormat::Png)
+            .unwrap();
+
+        let render = decode_static_artwork_bytes(png.get_ref(), image::ImageFormat::Png).unwrap();
+        let size = render.size(0);
+        assert_eq!(size.width.0, 128);
+        assert_eq!(size.height.0, 96);
     }
 }

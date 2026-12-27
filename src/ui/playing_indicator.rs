@@ -272,22 +272,49 @@ struct MainWindowActive(bool);
 
 impl Global for MainWindowActive {}
 
+struct BackgroundUiSuspended(bool);
+
+impl Global for BackgroundUiSuspended {}
+
 /// Updates whether the main window currently holds focus.
 pub(crate) fn set_window_active(cx: &mut App, active: bool) {
     cx.set_global(MainWindowActive(active));
+}
+
+/// Updates whether the main window UI is suspended (hidden to tray or inactive
+/// under gamescope) so continuous animations stop submitting background frames.
+pub(crate) fn set_background_ui_suspended(cx: &mut App, suspended: bool) {
+    cx.set_global(BackgroundUiSuspended(suspended));
 }
 
 pub(crate) const fn animations_paused_for_inactive(gamescope: bool, window_active: bool) -> bool {
     gamescope && !window_active
 }
 
-/// True when continuous playback bar animations should pause to avoid
-/// submitting background GPU frames while a fullscreen or VR game has focus.
+pub(crate) const fn animations_paused_for_state(
+    gamescope: bool,
+    window_active: bool,
+    background_ui_suspended: bool,
+) -> bool {
+    background_ui_suspended || animations_paused_for_inactive(gamescope, window_active)
+}
+
+/// True when continuous animations should pause to avoid submitting background
+/// GPU frames while hidden to the tray or unfocused behind a fullscreen/VR app.
 pub(crate) fn animations_paused(cx: &App) -> bool {
     let active = cx
         .try_global::<MainWindowActive>()
         .is_none_or(|state| state.0);
-    animations_paused_for_inactive(crate::platform::is_gamescope_session(), active)
+    let suspended = cx
+        .try_global::<BackgroundUiSuspended>()
+        .is_some_and(|state| state.0);
+    animations_paused_for_state(crate::platform::is_gamescope_session(), active, suspended)
+}
+
+/// True when loading skeleton pulse loops should run. Respects both the user's
+/// reduced-motion preference and suspended background windows.
+pub(crate) fn skeleton_animations_enabled(cx: &App) -> bool {
+    !cx.reduce_motion() && !animations_paused(cx)
 }
 
 /// The index column of a track row. The number gives way to the bars without
@@ -695,5 +722,13 @@ mod tests {
         assert!(!super::animations_paused_for_inactive(true, true));
         assert!(!super::animations_paused_for_inactive(false, false));
         assert!(!super::animations_paused_for_inactive(false, true));
+    }
+
+    #[test]
+    fn background_ui_suspension_pauses_animations_on_desktop_too() {
+        assert!(super::animations_paused_for_state(false, false, true));
+        assert!(super::animations_paused_for_state(false, true, true));
+        assert!(!super::animations_paused_for_state(false, false, false));
+        assert!(super::animations_paused_for_state(true, false, false));
     }
 }

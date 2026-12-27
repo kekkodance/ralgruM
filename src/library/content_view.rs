@@ -58,6 +58,7 @@ struct PageHeaderSnapshot {
     flow_mode_label: &'static str,
     flow_header_prefers_subtitle: bool,
     flow_header_subtitle_skeleton: bool,
+    animate_skeleton: bool,
     edit_playlist: Option<(crate::search::Provider, String)>,
     delete_playlist: Option<(crate::search::Provider, String)>,
     more: Option<Card>,
@@ -102,6 +103,7 @@ pub(super) fn render_content(
             available_height,
             narrow,
             false,
+            crate::playing_indicator::skeleton_animations_enabled(cx),
         ),
         Status::AccountRequired => {
             let provider = if view.state.service == super::model::Service::SoundCloud {
@@ -933,8 +935,8 @@ fn page_header_secondary_copy<'a>(
     }
 }
 
-fn flow_header_subtitle_skeleton() -> impl IntoElement {
-    div()
+fn flow_header_subtitle_skeleton(animate: bool) -> AnyElement {
+    let root = div()
         .mt(px(4.))
         .w(px(220.))
         .h(px(HEADER_SECONDARY_LINE_HEIGHT_PX))
@@ -946,12 +948,17 @@ fn flow_header_subtitle_skeleton() -> impl IntoElement {
                 .h(px(10.))
                 .rounded(px(4.))
                 .bg(rgb(SURFACE_RAISED)),
-        )
-        .with_animation(
+        );
+    if animate {
+        root.with_animation(
             "library-flow-header-subtitle-skeleton",
             crate::motion::skeleton_loop(),
             |this, delta| this.opacity(crate::motion::lerp(0.72, 0.96, delta)),
         )
+        .into_any_element()
+    } else {
+        root.opacity(0.84).into_any_element()
+    }
 }
 
 fn main_page_header_snapshot(view: &LibraryView, flow_mode_control: bool) -> PageHeaderSnapshot {
@@ -964,6 +971,7 @@ fn main_page_header_snapshot(view: &LibraryView, flow_mode_control: bool) -> Pag
         flow_mode_label: view.flow_mode_context_label(),
         flow_header_prefers_subtitle: false,
         flow_header_subtitle_skeleton: false,
+        animate_skeleton: false,
         edit_playlist: None,
         delete_playlist: None,
         more: None,
@@ -993,6 +1001,7 @@ fn page_header_snapshot(view: &LibraryView, app: &gpui::App) -> PageHeaderSnapsh
             view.state.page.is_some(),
             &view.state.route().subtitle,
         ),
+        animate_skeleton: crate::playing_indicator::skeleton_animations_enabled(app),
         edit_playlist: detail_edit_id(view),
         delete_playlist: detail_delete_id(view),
         more: detail_more_card(view),
@@ -1187,7 +1196,7 @@ fn render_page_header_snapshot(
                         }),
                 )
                 .when(snapshot.flow_header_subtitle_skeleton, |this| {
-                    this.child(flow_header_subtitle_skeleton())
+                    this.child(flow_header_subtitle_skeleton(snapshot.animate_skeleton))
                 })
                 .when(
                     !snapshot.flow_header_subtitle_skeleton && !heading_description.is_empty(),

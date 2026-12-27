@@ -60,6 +60,7 @@ pub(super) fn render(
     provider_icon_only: bool,
     available_width: f32,
     available_height: f32,
+    animate: bool,
 ) -> AnyElement {
     let body: AnyElement = match shape(result_type, route) {
         LoadingShape::All => div()
@@ -205,18 +206,17 @@ pub(super) fn render(
             .child(artist_tracks_section(available_width, narrow))
             .into_any_element(),
     };
-    div()
-        .child(body)
-        .w_full()
-        .flex()
-        .flex_col()
-        .gap(px(22.))
-        .with_animation(
+    let root = div().child(body).w_full().flex().flex_col().gap(px(22.));
+    if animate {
+        root.with_animation(
             "search-skeleton-pulse",
             crate::motion::skeleton_loop(),
             |this, delta| this.opacity(crate::motion::lerp(0.72, 0.96, delta)),
         )
         .into_any_element()
+    } else {
+        root.opacity(0.84).into_any_element()
+    }
 }
 
 fn block(width: gpui::Pixels, height: gpui::Pixels) -> impl IntoElement {

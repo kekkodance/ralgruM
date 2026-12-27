@@ -674,6 +674,7 @@ impl RalgrumApp {
     }
 
     pub(crate) fn set_background_ui_suspended(&mut self, suspended: bool, cx: &mut App) {
+        crate::playing_indicator::set_background_ui_suspended(cx, suspended);
         self.playback.update(cx, |playback, cx| {
             playback.set_background_ui_suspended(suspended, cx);
         });

@@ -53,6 +53,7 @@ pub(super) fn render(
     available_height: f32,
     narrow: bool,
     show_heading: bool,
+    animate: bool,
 ) -> AnyElement {
     let body = match shape(route) {
         LoadingShape::Tracks {
@@ -105,20 +106,24 @@ pub(super) fn render(
             )),
     };
 
-    div()
+    let root = div()
         .flex()
         .flex_col()
         .gap(px(24.))
         .when(heading_visible(route, show_heading), |this| {
             this.child(heading())
         })
-        .child(body)
-        .with_animation(
+        .child(body);
+    if animate {
+        root.with_animation(
             "library-skeleton-pulse",
             crate::motion::skeleton_loop(),
             |this, delta| this.opacity(crate::motion::lerp(0.72, 0.96, delta)),
         )
         .into_any_element()
+    } else {
+        root.opacity(0.84).into_any_element()
+    }
 }
 
 fn block(width: gpui::Pixels, height: gpui::Pixels) -> impl IntoElement {

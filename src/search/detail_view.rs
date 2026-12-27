@@ -56,6 +56,7 @@ impl SearchView {
                     provider_icon_only,
                     available_width,
                     available_height,
+                    crate::playing_indicator::skeleton_animations_enabled(cx),
                 ),
                 DetailState::AccountRequired => {
                     let (color, copy) = match route.map(|route| route.provider) {
