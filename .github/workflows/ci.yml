@@ -23,6 +23,7 @@ jobs:
       CARGO_TERM_COLOR: always
       RUST_BACKTRACE: 1
       RALGRUM_MURGLAR_PRIVATE_DIR: target/no-private-backend
+      MBX_SCHEDULER_TESTS: '1'
     steps:
       - name: Check out the public repository
         uses: actions/checkout@v7
@@ -52,6 +53,7 @@ jobs:
         run: powershell -ExecutionPolicy Bypass -File scripts/setup-asio-toolchain.ps1
 
       - name: Install stable Rust
+        id: rust
         uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
@@ -73,26 +75,36 @@ jobs:
       - name: Set up mr boxington cache
         uses: jdx/mr-boxington-action@v1
         with:
-          cache-key-suffix: stub-windows
+          github-cache-mode: objects
+          isolate-objects-cache: 'true'
+          clean-target-before-export: 'true'
           incremental: 'false'
           save-on-workflow-dispatch: 'true'
+          cache-key: win32-x64-mbx-v1-objects-${{ steps.rust.outputs.cachekey }}-${{ hashFiles('Cargo.lock', '**/Cargo.toml', '.cargo/config.toml') }}-stub-windows
+          restore-keys: |
+            win32-x64-mbx-v1-objects-${{ steps.rust.outputs.cachekey }}-
 
-      - name: Check formatting
-        run: cargo fmt --all -- --check
+      - parallel:
+          - name: Check formatting
+            run: cargo fmt --all -- --check
 
-      - name: Check Cargo metadata
-        run: cargo metadata --format-version 1 --locked --no-deps
+          - name: Check Cargo metadata
+            run: cargo metadata --format-version 1 --locked --no-deps
 
-      - name: Reject source-text tests
-        shell: pwsh
-        run: powershell -ExecutionPolicy Bypass -File scripts/check-test-quality.ps1
+          - name: Reject source-text tests
+            shell: pwsh
+            run: powershell -ExecutionPolicy Bypass -File scripts/check-test-quality.ps1
 
-      # mbx test compiles workspace library tests and the main Windows binary tests; clippy checks all targets.
-      - name: Run tests
-        run: mbx test --profile ci --locked --workspace --lib --bin ralgruM
+          # mbx test compiles workspace library tests and the main Windows binary tests; clippy checks all targets.
+          - name: Run tests
+            env:
+              CARGO_TARGET_DIR: ${{ runner.temp }}/target-test
+            run: mbx test --profile ci --locked --workspace --lib --bin ralgruM
 
-      - name: Run Clippy
-        run: mbx clippy --profile ci --locked --workspace --all-targets --no-deps -- -D warnings
+          - name: Run Clippy
+            env:
+              CARGO_TARGET_DIR: ${{ runner.temp }}/target-clippy
+            run: mbx clippy --profile ci --locked --workspace --all-targets --no-deps -- -D warnings
 
   stub-linux:
     name: Stub checks (${{ matrix.target }})
@@ -110,6 +122,7 @@ jobs:
       CARGO_TERM_COLOR: always
       RUST_BACKTRACE: 1
       RALGRUM_MURGLAR_PRIVATE_DIR: target/no-private-backend
+      MBX_SCHEDULER_TESTS: '1'
     steps:
       - name: Check out the public repository
         uses: actions/checkout@v7
@@ -122,19 +135,20 @@ jobs:
           save-on-workflow-dispatch: 'true'
           install-packaging-deps: 'false'
 
-      - name: Check formatting
-        run: cargo fmt --all -- --check
+      - parallel:
+          - name: Check formatting
+            run: cargo fmt --all -- --check
 
-      - name: Check Cargo metadata
-        run: cargo metadata --format-version 1 --locked --no-deps
+          - name: Check Cargo metadata
+            run: cargo metadata --format-version 1 --locked --no-deps
 
-      - name: Reject source-text tests
-        shell: pwsh
-        run: pwsh -File scripts/check-test-quality.ps1
+          - name: Reject source-text tests
+            shell: pwsh
+            run: pwsh -File scripts/check-test-quality.ps1
 
-      # mbx test compiles workspace library tests and binary unit test targets; clippy checks all targets.
-      - name: Run tests
-        run: mbx test --profile ci --locked --workspace --lib --bins
+          # mbx test compiles workspace library tests and binary unit test targets; clippy checks all targets.
+          - name: Run tests
+            run: mbx test --profile ci --locked --workspace --lib --bins
 
       - name: Run Clippy
         run: mbx clippy --profile ci --locked --workspace --all-targets --no-deps -- -D warnings
