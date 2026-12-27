@@ -214,10 +214,41 @@ exec "$appdir/usr/bin/ralgruM" "$@"
 EOF
 chmod 0755 "$workdir/AppRun"
 
+fetch_pinned_tool() {
+  local name="$1"
+  local url="$2"
+  local expected_sha="$3"
+  local dest="$4"
+  local executable="$5"
+
+  if [ -n "${APPIMAGE_TOOLS_CACHE_DIR:-}" ]; then
+    mkdir -p "$APPIMAGE_TOOLS_CACHE_DIR"
+    local cached="$APPIMAGE_TOOLS_CACHE_DIR/$name"
+    if [ -f "$cached" ] && printf '%s  %s\n' "$expected_sha" "$cached" | sha256sum -c - >/dev/null 2>&1; then
+      cp -f "$cached" "$dest"
+      if [ "$executable" = "true" ]; then
+        chmod +x "$dest"
+      fi
+      return 0
+    fi
+    curl -fsSL -o "$dest" "$url"
+    printf '%s  %s\n' "$expected_sha" "$dest" | sha256sum -c -
+    if [ "$executable" = "true" ]; then
+      chmod +x "$dest"
+    fi
+    cp -f "$dest" "$cached"
+    return 0
+  fi
+
+  curl -fsSL -o "$dest" "$url"
+  printf '%s  %s\n' "$expected_sha" "$dest" | sha256sum -c -
+  if [ "$executable" = "true" ]; then
+    chmod +x "$dest"
+  fi
+}
+
 linuxdeploy="$workdir/linuxdeploy-$arch.AppImage"
-curl -fsSL -o "$linuxdeploy" "$LINUXDEPLOY_URL"
-echo "${LINUXDEPLOY_SHA256[$arch]}  $linuxdeploy" | sha256sum -c -
-chmod +x "$linuxdeploy"
+fetch_pinned_tool "linuxdeploy-$arch.AppImage" "$LINUXDEPLOY_URL" "${LINUXDEPLOY_SHA256[$arch]}" "$linuxdeploy" true
 
 # Deploy only. The library patch below must be the last write to the AppDir;
 # running linuxdeploy again would rescan and potentially replace it.
@@ -448,13 +479,10 @@ fi
   install -m 0644 "$appdir/usr/share/icons/hicolor/512x512/apps/ralgruM.png" "$appdir/ralgruM.png"
 
 appimagetool="$workdir/appimagetool-$arch.AppImage"
-curl -fsSL -o "$appimagetool" "$APPIMAGETOOL_URL"
-echo "${APPIMAGETOOL_SHA256[$arch]}  $appimagetool" | sha256sum -c -
-chmod +x "$appimagetool"
+fetch_pinned_tool "appimagetool-$arch.AppImage" "$APPIMAGETOOL_URL" "${APPIMAGETOOL_SHA256[$arch]}" "$appimagetool" true
 
 runtime="$workdir/runtime-$arch"
-curl -fsSL -o "$runtime" "$TYPE2_RUNTIME_URL"
-echo "${TYPE2_RUNTIME_SHA256[$arch]}  $runtime" | sha256sum -c -
+fetch_pinned_tool "runtime-$arch" "$TYPE2_RUNTIME_URL" "${TYPE2_RUNTIME_SHA256[$arch]}" "$runtime" false
 
 cd "$root"
 rm -f ./*.AppImage ./*.AppImage.zsync

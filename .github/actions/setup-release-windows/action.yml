@@ -69,6 +69,7 @@ runs:
     - name: Set up mr boxington cache
       uses: jdx/mr-boxington-action@v1
       with:
+        cache-generation: v2
         cache-key-suffix: ${{ inputs.cache-key }}
         incremental: 'false'
         save-on-workflow-dispatch: 'true'

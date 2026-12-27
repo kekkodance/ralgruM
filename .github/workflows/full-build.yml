@@ -96,30 +96,31 @@ jobs:
           token: ${{ secrets.MURGLAR_PRIVATE_REPO_TOKEN }}
           persist-credentials: false
 
-      - name: Exclude build directories from Windows Defender
-        shell: pwsh
-        run: |
-          $cargoHome = if ($env:CARGO_HOME) { $env:CARGO_HOME } else { Join-Path $env:USERPROFILE '.cargo' }
-          $paths = @($env:GITHUB_WORKSPACE, $env:RUNNER_TEMP, $cargoHome) | Where-Object { $_ }
-          try {
-            Add-MpPreference -ExclusionPath $paths
-          } catch {
-            Write-Host "Skipping Windows Defender exclusions: $($_.Exception.Message)"
-          }
+      - parallel:
+          - name: Exclude build directories from Windows Defender
+            shell: pwsh
+            run: |
+              $cargoHome = if ($env:CARGO_HOME) { $env:CARGO_HOME } else { Join-Path $env:USERPROFILE '.cargo' }
+              $paths = @($env:GITHUB_WORKSPACE, $env:RUNNER_TEMP, $cargoHome) | Where-Object { $_ }
+              try {
+                Add-MpPreference -ExclusionPath $paths
+              } catch {
+                Write-Host "Skipping Windows Defender exclusions: $($_.Exception.Message)"
+              }
 
-      - name: Cache ASIO toolchain
-        uses: actions/cache@v6
-        with:
-          path: |
-            vendor/libclang
-          key: asio-toolchain-${{ runner.os }}-${{ hashFiles('scripts/setup-asio-toolchain.ps1') }}
+          - name: Cache ASIO toolchain
+            uses: actions/cache@v6
+            with:
+              path: |
+                vendor/libclang
+              key: asio-toolchain-${{ runner.os }}-${{ hashFiles('scripts/setup-asio-toolchain.ps1') }}
+
+          - name: Install stable Rust
+            uses: dtolnay/rust-toolchain@stable
 
       - name: Set up the ASIO toolchain
         shell: pwsh
         run: powershell -ExecutionPolicy Bypass -File scripts/setup-asio-toolchain.ps1
-
-      - name: Install stable Rust
-        uses: dtolnay/rust-toolchain@stable
 
       - name: Configure lld-link linker for Windows
         shell: pwsh
@@ -138,6 +139,7 @@ jobs:
       - name: Set up mr boxington cache
         uses: jdx/mr-boxington-action@v1
         with:
+          cache-generation: v2
           cache-key-suffix: full-windows
           incremental: 'false'
           save-on-workflow-dispatch: 'true'
@@ -204,12 +206,51 @@ jobs:
           token: ${{ secrets.MURGLAR_PRIVATE_REPO_TOKEN }}
           persist-credentials: false
 
-      - name: Install Linux build dependencies
+      - name: Install Linux apt dependencies
+        id: linux-apt
         uses: ./.github/actions/setup-linux
+        background: true
+
+      - name: Cache AppImage tools
+        id: appimage-tools
+        uses: actions/cache@v6
+        background: true
         with:
-          private-token: ${{ secrets.MURGLAR_PRIVATE_REPO_TOKEN }}
-          cache-key: full-${{ matrix.target }}
+          path: ${{ runner.temp }}/appimage-tools
+          key: appimage-tools-${{ matrix.target }}-${{ hashFiles('scripts/build-appimage.sh') }}
+
+      - name: Check out the private murglar submodule
+        shell: bash
+        env:
+          PRIVATE_TOKEN: ${{ secrets.MURGLAR_PRIVATE_REPO_TOKEN }}
+        run: |
+          set -euo pipefail
+          cleanup() {
+            git config --global --unset-all url."https://${PRIVATE_TOKEN}@github.com/".insteadOf || true
+          }
+          trap cleanup EXIT
+          git config --global url."https://${PRIVATE_TOKEN}@github.com/".insteadOf "https://github.com/"
+          git submodule update --init --recursive src/murglar_backend/implementation
+
+      - name: Install stable Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Configure lld linker for Linux targets
+        shell: bash
+        run: |
+          echo "CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS=-C link-arg=-fuse-ld=lld" >> "$GITHUB_ENV"
+          echo "CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_RUSTFLAGS=-C link-arg=-fuse-ld=lld" >> "$GITHUB_ENV"
+
+      - name: Set up mr boxington cache
+        uses: jdx/mr-boxington-action@v1
+        with:
+          cache-generation: v2
+          cache-key-suffix: full-${{ matrix.target }}
+          incremental: 'false'
           save-on-workflow-dispatch: 'true'
+
+      - name: Wait for Linux apt dependencies
+        wait: linux-apt
 
       - name: Test the full application with the private backend
         run: mbx test --profile ci --locked --workspace --lib --bins
@@ -217,8 +258,13 @@ jobs:
       - name: Build the full application
         run: mbx build --locked --release --bins
 
+      - name: Wait for AppImage tools cache
+        wait: appimage-tools
+
       - name: Package the full application as an AppImage
         shell: bash
+        env:
+          APPIMAGE_TOOLS_CACHE_DIR: ${{ runner.temp }}/appimage-tools
         run: bash scripts/build-appimage.sh
 
       - name: Upload full Linux application artifact

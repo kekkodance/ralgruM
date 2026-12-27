@@ -143,12 +143,51 @@ jobs:
         with:
           submodules: false
 
-      - name: Set up the full Linux build
+      - name: Install Linux apt dependencies
+        id: linux-apt
         uses: ./.github/actions/setup-linux
+        background: true
+
+      - name: Cache AppImage tools
+        id: appimage-tools
+        uses: actions/cache@v6
+        background: true
         with:
-          private-token: ${{ secrets.MURGLAR_PRIVATE_REPO_TOKEN }}
-          cache-key: full-${{ matrix.target }}
+          path: ${{ runner.temp }}/appimage-tools
+          key: appimage-tools-${{ matrix.target }}-${{ hashFiles('scripts/build-appimage.sh') }}
+
+      - name: Check out the private murglar submodule
+        shell: bash
+        env:
+          PRIVATE_TOKEN: ${{ secrets.MURGLAR_PRIVATE_REPO_TOKEN }}
+        run: |
+          set -euo pipefail
+          cleanup() {
+            git config --global --unset-all url."https://${PRIVATE_TOKEN}@github.com/".insteadOf || true
+          }
+          trap cleanup EXIT
+          git config --global url."https://${PRIVATE_TOKEN}@github.com/".insteadOf "https://github.com/"
+          git submodule update --init --recursive src/murglar_backend/implementation
+
+      - name: Install stable Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Configure lld linker for Linux targets
+        shell: bash
+        run: |
+          echo "CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS=-C link-arg=-fuse-ld=lld" >> "$GITHUB_ENV"
+          echo "CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_RUSTFLAGS=-C link-arg=-fuse-ld=lld" >> "$GITHUB_ENV"
+
+      - name: Set up mr boxington cache
+        uses: jdx/mr-boxington-action@v1
+        with:
+          cache-generation: v2
+          cache-key-suffix: full-${{ matrix.target }}
+          incremental: 'false'
           save-on-workflow-dispatch: 'true'
+
+      - name: Wait for Linux apt dependencies
+        wait: linux-apt
 
       - name: Update Cargo package version
         shell: pwsh
@@ -168,8 +207,13 @@ jobs:
             exit 1
           fi
 
+      - name: Wait for AppImage tools cache
+        wait: appimage-tools
+
       - name: Package the full release as an AppImage
         shell: bash
+        env:
+          APPIMAGE_TOOLS_CACHE_DIR: ${{ runner.temp }}/appimage-tools
         run: bash scripts/build-appimage.sh
 
       - name: Record the AppImage and zsync hashes
