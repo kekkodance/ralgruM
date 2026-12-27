@@ -90,13 +90,13 @@ jobs:
         with:
           private-token: ${{ secrets.MURGLAR_PRIVATE_REPO_TOKEN }}
           version: ${{ needs.prepare.outputs.version }}
-          cache-key: release
+          cache-key: full-windows
 
       - name: Run full release tests
-        run: cargo test --locked --all-targets
+        run: mbx test --profile ci --locked --all-targets
 
       - name: Build the full release
-        run: cargo build --locked --release
+        run: mbx build --locked --release --bin ralgruM
 
       - name: Verify Windows executable version
         shell: pwsh
@@ -147,17 +147,18 @@ jobs:
         uses: ./.github/actions/setup-linux
         with:
           private-token: ${{ secrets.MURGLAR_PRIVATE_REPO_TOKEN }}
-          cache-key: full-linux
+          cache-key: full-${{ matrix.target }}
+          save-on-workflow-dispatch: 'true'
 
       - name: Update Cargo package version
         shell: pwsh
         run: pwsh -File scripts/build-release.ps1 -Version $env:RELEASE_VERSION -NoBuild
 
       - name: Run full release tests
-        run: cargo test --locked --all-targets
+        run: mbx test --profile ci --locked --all-targets
 
       - name: Build the full release
-        run: cargo build --locked --release
+        run: mbx build --locked --release
 
       - name: Verify Linux binary embeds the release version
         shell: bash

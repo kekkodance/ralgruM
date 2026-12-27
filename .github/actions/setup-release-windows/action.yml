@@ -28,6 +28,17 @@ runs:
           git config --global --unset-all $configKey
         }
 
+    - name: Exclude build directories from Windows Defender
+      shell: pwsh
+      run: |
+        $cargoHome = if ($env:CARGO_HOME) { $env:CARGO_HOME } else { Join-Path $env:USERPROFILE '.cargo' }
+        $paths = @($env:GITHUB_WORKSPACE, $env:RUNNER_TEMP, $cargoHome) | Where-Object { $_ }
+        try {
+          Add-MpPreference -ExclusionPath $paths
+        } catch {
+          Write-Host "Skipping Windows Defender exclusions: $($_.Exception.Message)"
+        }
+
     - name: Cache ASIO toolchain
       uses: actions/cache@v6
       with:
@@ -41,11 +52,11 @@ runs:
     - name: Install stable Rust
       uses: dtolnay/rust-toolchain@stable
 
-    - name: Cache Cargo dependencies and workspace crates
-      uses: Swatinem/rust-cache@v2
+    - name: Set up mr boxington cache
+      uses: jdx/mr-boxington-action@v1
       with:
-        shared-key: ${{ inputs.cache-key }}
-        cache-workspace-crates: true
+        cache-key-suffix: ${{ inputs.cache-key }}
+        save-on-workflow-dispatch: 'true'
 
     - name: Update Cargo package version
       shell: pwsh

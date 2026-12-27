@@ -2,6 +2,17 @@ name: Full application build
 
 on:
   workflow_dispatch:
+    inputs:
+      target:
+        description: 'Platform target to build'
+        required: false
+        default: all
+        type: choice
+        options:
+          - all
+          - windows
+          - linux-x86_64
+          - linux-aarch64
   push:
     tags:
       - 'v*'
@@ -13,6 +24,10 @@ jobs:
   require-private-access:
     name: Check private repository access
     runs-on: ubuntu-latest
+    outputs:
+      run_windows: ${{ steps.targets.outputs.run_windows }}
+      run_linux: ${{ steps.targets.outputs.run_linux }}
+      linux_matrix: ${{ steps.targets.outputs.linux_matrix }}
     steps:
       - name: Require the private repository token
         env:
@@ -24,9 +39,48 @@ jobs:
             exit 1
           fi
 
+      - name: Resolve build targets
+        id: targets
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          TARGET: ${{ inputs.target }}
+        shell: bash
+        run: |
+          selected="all"
+          if [ "$EVENT_NAME" = "workflow_dispatch" ] && [ -n "$TARGET" ]; then
+            selected="$TARGET"
+          fi
+          case "$selected" in
+            all)
+              echo "run_windows=true" >> "$GITHUB_OUTPUT"
+              echo "run_linux=true" >> "$GITHUB_OUTPUT"
+              echo 'linux_matrix=[{"target":"x86_64-unknown-linux-gnu","runner":"ubuntu-24.04"},{"target":"aarch64-unknown-linux-gnu","runner":"ubuntu-24.04-arm"}]' >> "$GITHUB_OUTPUT"
+              ;;
+            windows)
+              echo "run_windows=true" >> "$GITHUB_OUTPUT"
+              echo "run_linux=false" >> "$GITHUB_OUTPUT"
+              echo 'linux_matrix=[{"target":"x86_64-unknown-linux-gnu","runner":"ubuntu-24.04"}]' >> "$GITHUB_OUTPUT"
+              ;;
+            linux-x86_64)
+              echo "run_windows=false" >> "$GITHUB_OUTPUT"
+              echo "run_linux=true" >> "$GITHUB_OUTPUT"
+              echo 'linux_matrix=[{"target":"x86_64-unknown-linux-gnu","runner":"ubuntu-24.04"}]' >> "$GITHUB_OUTPUT"
+              ;;
+            linux-aarch64)
+              echo "run_windows=false" >> "$GITHUB_OUTPUT"
+              echo "run_linux=true" >> "$GITHUB_OUTPUT"
+              echo 'linux_matrix=[{"target":"aarch64-unknown-linux-gnu","runner":"ubuntu-24.04-arm"}]' >> "$GITHUB_OUTPUT"
+              ;;
+            *)
+              echo "::error::Unsupported target: $selected"
+              exit 1
+              ;;
+          esac
+
   build:
     name: Build full Windows application
     needs: require-private-access
+    if: ${{ needs.require-private-access.outputs.run_windows == 'true' }}
     runs-on: windows-latest
     timeout-minutes: 60
     env:
@@ -42,6 +96,17 @@ jobs:
           token: ${{ secrets.MURGLAR_PRIVATE_REPO_TOKEN }}
           persist-credentials: false
 
+      - name: Exclude build directories from Windows Defender
+        shell: pwsh
+        run: |
+          $cargoHome = if ($env:CARGO_HOME) { $env:CARGO_HOME } else { Join-Path $env:USERPROFILE '.cargo' }
+          $paths = @($env:GITHUB_WORKSPACE, $env:RUNNER_TEMP, $cargoHome) | Where-Object { $_ }
+          try {
+            Add-MpPreference -ExclusionPath $paths
+          } catch {
+            Write-Host "Skipping Windows Defender exclusions: $($_.Exception.Message)"
+          }
+
       - name: Cache ASIO toolchain
         uses: actions/cache@v6
         with:
@@ -56,16 +121,17 @@ jobs:
       - name: Install stable Rust
         uses: dtolnay/rust-toolchain@stable
 
-      - name: Cache Cargo dependencies
-        uses: Swatinem/rust-cache@v2
+      - name: Set up mr boxington cache
+        uses: jdx/mr-boxington-action@v1
         with:
-          shared-key: release
+          cache-key-suffix: full-windows
+          save-on-workflow-dispatch: 'true'
 
       - name: Test the full application with the private backend
-        run: cargo test --locked --all-targets
+        run: mbx test --profile ci --locked --all-targets
 
       - name: Build the full application
-        run: cargo build --locked --release
+        run: mbx build --locked --release --bin ralgruM
 
       - name: Package the full application
         shell: pwsh
@@ -104,16 +170,13 @@ jobs:
   build-linux:
     name: Build full Linux application (${{ matrix.target }})
     needs: require-private-access
+    if: ${{ needs.require-private-access.outputs.run_linux == 'true' }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - target: x86_64-unknown-linux-gnu
-            runner: ubuntu-24.04
-          - target: aarch64-unknown-linux-gnu
-            runner: ubuntu-24.04-arm
+        include: ${{ fromJson(needs.require-private-access.outputs.linux_matrix) }}
     env:
       CARGO_TERM_COLOR: always
       RUST_BACKTRACE: 1
@@ -130,13 +193,14 @@ jobs:
         uses: ./.github/actions/setup-linux
         with:
           private-token: ${{ secrets.MURGLAR_PRIVATE_REPO_TOKEN }}
-          cache-key: full-linux
+          cache-key: full-${{ matrix.target }}
+          save-on-workflow-dispatch: 'true'
 
       - name: Test the full application with the private backend
-        run: cargo test --locked --all-targets
+        run: mbx test --profile ci --locked --all-targets
 
       - name: Build the full application
-        run: cargo build --locked --release
+        run: mbx build --locked --release
 
       - name: Package the full application as an AppImage
         shell: bash

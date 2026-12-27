@@ -104,6 +104,15 @@ debug = 1
 opt-level = 3
 debug = false
 
+[profile.ci]
+inherits = "dev"
+opt-level = 0
+debug = 0
+
+[profile.ci.package."*"]
+opt-level = 0
+debug = false
+
 [profile.release]
 lto = "fat"
 codegen-units = 1

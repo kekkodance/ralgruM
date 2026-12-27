@@ -29,6 +29,17 @@ jobs:
         with:
           submodules: false
 
+      - name: Exclude build directories from Windows Defender
+        shell: pwsh
+        run: |
+          $cargoHome = if ($env:CARGO_HOME) { $env:CARGO_HOME } else { Join-Path $env:USERPROFILE '.cargo' }
+          $paths = @($env:GITHUB_WORKSPACE, $env:RUNNER_TEMP, $cargoHome) | Where-Object { $_ }
+          try {
+            Add-MpPreference -ExclusionPath $paths
+          } catch {
+            Write-Host "Skipping Windows Defender exclusions: $($_.Exception.Message)"
+          }
+
       - name: Cache ASIO toolchain
         uses: actions/cache@v6
         with:
@@ -45,10 +56,11 @@ jobs:
         with:
           components: rustfmt, clippy
 
-      - name: Cache Cargo dependencies
-        uses: Swatinem/rust-cache@v2
+      - name: Set up mr boxington cache
+        uses: jdx/mr-boxington-action@v1
         with:
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          cache-key-suffix: stub-windows
+          save-on-workflow-dispatch: 'true'
 
       - name: Check formatting
         run: cargo fmt --package ralgrum-gpui -- --check
@@ -60,12 +72,12 @@ jobs:
         shell: pwsh
         run: powershell -ExecutionPolicy Bypass -File scripts/check-test-quality.ps1
 
-      # cargo test compiles all targets, so a separate cargo check would duplicate work.
+      # mbx test compiles all targets, so a separate check would duplicate work.
       - name: Run tests
-        run: cargo test --locked --all-targets
+        run: mbx test --profile ci --locked --all-targets
 
       - name: Run Clippy
-        run: cargo clippy --locked --all-targets --no-deps -- -D warnings
+        run: mbx clippy --profile ci --locked --all-targets --no-deps -- -D warnings
 
   stub-linux:
     name: Stub checks (${{ matrix.target }})
@@ -90,8 +102,9 @@ jobs:
       - name: Install Linux build dependencies
         uses: ./.github/actions/setup-linux
         with:
-          cache-key: ${{ matrix.target }}
+          cache-key: stub-${{ matrix.target }}
           cache-save-if: ${{ github.ref == 'refs/heads/main' }}
+          save-on-workflow-dispatch: 'true'
 
       - name: Check formatting
         run: cargo fmt --package ralgrum-gpui -- --check
@@ -103,9 +116,9 @@ jobs:
         shell: pwsh
         run: pwsh -File scripts/check-test-quality.ps1
 
-      # cargo test compiles all targets, so a separate cargo check would duplicate work.
+      # mbx test compiles all targets, so a separate check would duplicate work.
       - name: Run tests
-        run: cargo test --locked --all-targets
+        run: mbx test --profile ci --locked --all-targets
 
       - name: Run Clippy
-        run: cargo clippy --locked --all-targets --no-deps -- -D warnings
+        run: mbx clippy --profile ci --locked --all-targets --no-deps -- -D warnings

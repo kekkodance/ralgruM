@@ -10,9 +10,13 @@ inputs:
     required: false
     default: ''
   cache-save-if:
-    description: Whether to save fresh dependency caches. Empty saves the apt cache and keeps rust-cache's default.
+    description: Whether to save fresh apt caches. Empty saves the apt cache.
     required: false
     default: ''
+  save-on-workflow-dispatch:
+    description: Whether mr-boxington saves the GitHub cache after workflow_dispatch runs.
+    required: false
+    default: 'false'
 runs:
   using: composite
   steps:
@@ -71,6 +75,7 @@ runs:
           libegl-dev \
           libvulkan-dev \
           pkg-config \
+          lld \
           desktop-file-utils \
           zsync
         cp --update=none /var/cache/apt/archives/*.deb "$APT_ARCHIVES"/ 2>/dev/null || true
@@ -99,8 +104,14 @@ runs:
     - name: Install stable Rust
       uses: dtolnay/rust-toolchain@stable
 
-    - name: Cache Cargo dependencies
-      uses: Swatinem/rust-cache@v2
+    - name: Configure lld linker for Linux targets
+      shell: bash
+      run: |
+        echo "CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS=-C link-arg=-fuse-ld=lld" >> "$GITHUB_ENV"
+        echo "CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_RUSTFLAGS=-C link-arg=-fuse-ld=lld" >> "$GITHUB_ENV"
+
+    - name: Set up mr boxington cache
+      uses: jdx/mr-boxington-action@v1
       with:
-        shared-key: ${{ inputs.cache-key }}
-        save-if: ${{ inputs.cache-save-if == '' || inputs.cache-save-if == 'true' }}
+        cache-key-suffix: ${{ inputs.cache-key }}
+        save-on-workflow-dispatch: ${{ inputs.save-on-workflow-dispatch }}
