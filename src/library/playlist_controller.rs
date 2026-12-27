@@ -890,10 +890,13 @@ impl LibraryView {
             .editable(playlist_id)
             .map(|playlist| playlist.title.clone())
             .filter(|title| !title.trim().is_empty());
-        if !self
-            .playlists
-            .complete_add(scope, generation, playlist_id, result)
-        {
+        if !self.playlists.complete_add_with(
+            scope,
+            generation,
+            playlist_id,
+            result,
+            crate::i18n::text,
+        ) {
             return false;
         }
         if let Ok(addition) = result {
@@ -1067,7 +1070,7 @@ pub(super) fn add_tracks_toast_detail(
         (AddTracksResult::Added { count }, Some(title)) => {
             format!("{count} {} {title}.", crate::i18n::text("tracks added to"))
         }
-        _ => result.status_message(),
+        _ => result.status_message_with(crate::i18n::text),
     }
 }
 

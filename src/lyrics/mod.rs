@@ -1,10 +1,10 @@
 mod annotation;
-mod client;
-mod core;
 mod font_control;
 mod genius_fragment;
 mod scroll_motion;
 mod scroll_state;
+
+use ralgrum_catalog::lyrics::{client, core};
 
 use std::{
     sync::Arc,

@@ -3,7 +3,6 @@
 mod app;
 mod cache;
 mod context_menu;
-mod domain;
 mod downloads;
 mod i18n;
 mod integrations;
@@ -13,19 +12,20 @@ mod murglar_backend;
 mod platform;
 mod playback;
 mod plugins;
-mod provider_response;
 mod search;
 mod settings;
 mod shell;
 mod ui;
 mod updater;
 
+pub(crate) use ralgrum_core::{domain, provider_response};
+
 pub(crate) use app::{
     account_session, diagnostics, entity_navigation, navigation_state, paths, settings_transfer,
     window_state,
 };
 pub(crate) use domain::smart_mix_title;
-pub(crate) use integrations::{discord, service_auth, service_auth_webview, soundcloud_oauth};
+pub(crate) use integrations::{discord, service_auth, soundcloud_oauth};
 #[cfg(target_os = "linux")]
 pub(crate) use platform::linux_window;
 pub(crate) use platform::{browser_link, external_url, media_control, tray};

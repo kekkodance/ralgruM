@@ -3,7 +3,7 @@ mod host;
 mod launcher;
 mod settings;
 mod settings_ui;
-pub(crate) mod tap;
+pub(crate) use ralgrum_playback::audio_tap as tap;
 mod ui;
 
 use super::PluginDefinition;

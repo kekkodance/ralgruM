@@ -89,6 +89,7 @@ runs:
         fi
         sudo apt-get install -y --no-install-recommends \
           -o APT::Keep-Downloaded-Packages=true \
+          -o Dpkg::Options::="--force-unsafe-io" \
           "${packages[@]}"
         cp --update=none /var/cache/apt/archives/*.deb "$APT_ARCHIVES"/ 2>/dev/null || true
 

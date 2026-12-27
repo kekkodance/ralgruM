@@ -4,18 +4,10 @@ use gpui_component::{
     theme::{Theme, ThemeMode, ThemeTokens},
 };
 
-pub(crate) const BACKGROUND: u32 = 0x09090b;
-pub(crate) const CHROME: u32 = 0x0c0c0e;
-pub(crate) const SURFACE: u32 = 0x121215;
-pub(crate) const SURFACE_RAISED: u32 = 0x18181b;
-pub(crate) const BORDER: u32 = 0x27272a;
-pub(crate) const SCROLLBAR_THUMB: u32 = 0x3f3f46;
-pub(crate) const FOREGROUND: u32 = 0xfafafa;
-pub(crate) const MUTED: u32 = 0xa1a1aa;
-pub(crate) const PRIMARY: u32 = 0x6366f1;
-pub(crate) const DEEZER: u32 = 0xa238ff;
-pub(crate) const SOUNDCLOUD: u32 = 0xff5500;
-pub(crate) const DANGER: u32 = 0xef4444;
+pub(crate) use ralgrum_core::theme_colors::{
+    BACKGROUND, BORDER, CHROME, DANGER, DEEZER, FOREGROUND, MUTED, PRIMARY, SCROLLBAR_THUMB,
+    SOUNDCLOUD, SURFACE, SURFACE_RAISED,
+};
 
 pub(crate) fn ui_font_family() -> &'static str {
     match std::env::consts::OS {

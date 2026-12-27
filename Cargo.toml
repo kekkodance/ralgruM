@@ -15,9 +15,15 @@ path = "src/bin/ralgrum_auth_webview.rs"
 
 [features]
 default = []
-live-soundcloud-tests = []
+live-soundcloud-tests = [
+    "ralgrum-playback/live-soundcloud-tests",
+    "ralgrum-catalog/live-soundcloud-tests",
+]
 
 [dependencies]
+ralgrum-core = { path = "crates/ralgrum-core" }
+ralgrum-playback = { path = "crates/ralgrum-playback" }
+ralgrum-catalog = { path = "crates/ralgrum-catalog" }
 gpui = "0.3.0"
 # The wayland and x11 features compile GPUI's Linux display backends; without
 # them gpui_platform builds gpui_platform_linux with no backend at all, and
@@ -59,6 +65,9 @@ sha2 = "0.11"
 tempfile = "3.23.0"
 
 [dev-dependencies]
+ralgrum-core = { path = "crates/ralgrum-core", features = ["test-support"] }
+ralgrum-playback = { path = "crates/ralgrum-playback", features = ["test-support"] }
+ralgrum-catalog = { path = "crates/ralgrum-catalog", features = ["test-support"] }
 gpui = { version = "0.3.0", features = ["test-support"] }
 
 [build-dependencies]
@@ -141,6 +150,7 @@ cpal = { path = "vendor/cpal" }
 asio-sys = { path = "vendor/asio-sys" }
 
 [workspace]
+members = ["crates/ralgrum-core", "crates/ralgrum-playback", "crates/ralgrum-catalog"]
 # Keep the vendored gpui-component workspace excluded so plain cargo commands
 # stay scoped to the app itself.
 exclude = ["vendor/gpui-component"]

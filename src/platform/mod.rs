@@ -11,8 +11,8 @@ pub(crate) const POPOUT_WINDOW_TITLE: &str = "ralgruM Popout";
 
 #[cfg(target_os = "linux")]
 pub(crate) mod gtk_host;
-#[cfg(any(target_os = "linux", test))]
-pub(crate) mod linux_allocator;
+#[cfg(target_os = "linux")]
+pub(crate) use ralgrum_core::linux_allocator;
 #[cfg(target_os = "linux")]
 pub(crate) mod linux_instance;
 #[cfg(target_os = "linux")]
@@ -22,7 +22,7 @@ pub(crate) mod linux_window;
 #[cfg(windows)]
 pub(crate) mod windows_browser_link;
 #[cfg(windows)]
-pub(crate) mod windows_chrome;
+pub(crate) use ralgrum_core::windows_chrome;
 #[cfg(windows)]
 pub(crate) mod windows_protocol;
 #[cfg(windows)]

@@ -6,8 +6,7 @@ use crate::search::Provider;
 
 pub(crate) const COVER_SIZE: u32 = 512;
 pub(crate) const MAX_IMAGE_BYTES: usize = 10 * 1024 * 1024;
-pub(crate) const MAX_IMAGE_DIMENSION: u32 = 10_000;
-pub(crate) const MAX_IMAGE_PIXELS: u64 = 40_000_000;
+pub(crate) use super::playlist_limits::{MAX_IMAGE_DIMENSION, MAX_IMAGE_PIXELS};
 pub(crate) const SUPPORTED_COVER_EXTENSIONS: &[&str] = &["jpg", "jpeg", "png", "webp"];
 pub(crate) const SOUNDCLOUD_COVER_EXTENSIONS: &[&str] =
     &["jpg", "jpeg", "png", "gif", "jfif", "jpe", "pjpeg", "pjp"];

@@ -147,7 +147,9 @@ impl DownloadModel {
             account,
             settings: None,
             runtime,
-            resolver: StreamResolver::new(),
+            resolver: StreamResolver::new().map(|resolver| {
+                resolver.with_media_backend(crate::murglar_backend::default_media_backend())
+            }),
             active: None,
             cache: None,
             sources: HashMap::new(),

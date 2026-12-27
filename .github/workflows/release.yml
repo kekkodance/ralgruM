@@ -93,7 +93,7 @@ jobs:
           cache-key: full-windows
 
       - name: Run full release tests
-        run: mbx test --profile ci --locked --bin ralgruM
+        run: mbx test --profile ci --locked --workspace --lib --bin ralgruM
 
       - name: Build the full release
         run: mbx build --locked --release --bin ralgruM
@@ -155,10 +155,10 @@ jobs:
         run: pwsh -File scripts/build-release.ps1 -Version $env:RELEASE_VERSION -NoBuild
 
       - name: Run full release tests
-        run: mbx test --profile ci --locked --bins
+        run: mbx test --profile ci --locked --workspace --lib --bins
 
       - name: Build the full release
-        run: mbx build --locked --release
+        run: mbx build --locked --release --bins
 
       - name: Verify Linux binary embeds the release version
         shell: bash

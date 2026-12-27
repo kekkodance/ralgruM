@@ -44,7 +44,7 @@ fn compile_windows_resources() {
 
     let resource_path = PathBuf::from(env::var_os("OUT_DIR").expect("Cargo must provide OUT_DIR"))
         .join("ralgrum.rc");
-    fs::write(&resource_path, resources).expect("Windows resources must be writable");
+    write_if_changed(&resource_path, &resources);
     embed_resource::compile(&resource_path, embed_resource::NONE)
         .manifest_required()
         .expect("Windows application resources must compile");
@@ -58,16 +58,27 @@ fn select_murglar_backend() {
         env::var_os("CARGO_MANIFEST_DIR")
             .expect("Cargo must provide CARGO_MANIFEST_DIR when selecting the Murglar backend"),
     );
-    let configured_dir = env::var_os("RALGRUM_MURGLAR_PRIVATE_DIR")
-        .map(PathBuf::from)
-        .map(|path| absolutize(path, &manifest_dir))
+    let custom_dir = env::var_os("RALGRUM_MURGLAR_PRIVATE_DIR").map(PathBuf::from);
+    let configured_dir = custom_dir
+        .as_ref()
+        .map(|path| absolutize(path.clone(), &manifest_dir))
         .unwrap_or_else(|| manifest_dir.join("src/murglar_backend/implementation"));
     let configured_mod = configured_dir.join("mod.rs");
-    println!("cargo:rerun-if-changed={}", configured_mod.display());
 
     let (module_path, is_private) = if configured_mod.is_file() {
+        println!("cargo:rerun-if-changed={}", configured_mod.display());
         (configured_mod, true)
     } else {
+        // Avoid emitting rerun-if-changed on a missing path, which makes Cargo
+        // treat the build script as permanently dirty on every invocation.
+        if configured_dir.is_dir() {
+            println!("cargo:rerun-if-changed={}", configured_dir.display());
+        } else if custom_dir.is_none() {
+            println!(
+                "cargo:rerun-if-changed={}",
+                manifest_dir.join("src/murglar_backend").display()
+            );
+        }
         let stub = manifest_dir.join("src/murglar_backend/stub.rs");
         println!("cargo:rerun-if-changed={}", stub.display());
         (stub, false)
@@ -86,7 +97,15 @@ fn select_murglar_backend() {
     let selector = out_dir.join("murglar_backend_selector.rs");
     let module_path = rust_path_literal(&module_path);
     let source = format!("#[path = \"{module_path}\"]\nmod implementation;\n");
-    fs::write(&selector, source).expect("Murglar backend selector must be writable");
+    write_if_changed(&selector, &source);
+}
+
+fn write_if_changed(path: &Path, contents: &str) {
+    if fs::read_to_string(path).is_ok_and(|existing| existing == contents) {
+        return;
+    }
+    fs::write(path, contents)
+        .unwrap_or_else(|error| panic!("Failed to write {}: {error}", path.display()));
 }
 
 fn absolutize(path: PathBuf, manifest_dir: &Path) -> PathBuf {

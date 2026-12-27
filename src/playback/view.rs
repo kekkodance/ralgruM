@@ -509,7 +509,11 @@ impl PlaybackModel {
             state,
             account,
             runtime: runtime.clone(),
-            resolver: StreamResolver::new().map(|resolver| resolver.with_cache(cache.clone())),
+            resolver: StreamResolver::new().map(|resolver| {
+                resolver
+                    .with_media_backend(crate::murglar_backend::default_media_backend())
+                    .with_cache(cache.clone())
+            }),
             engine,
             user_fade_supervisor: UserFadeSupervisor::default(),
             user_fade_task: None,

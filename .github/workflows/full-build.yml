@@ -143,7 +143,7 @@ jobs:
           save-on-workflow-dispatch: 'true'
 
       - name: Test the full application with the private backend
-        run: mbx test --profile ci --locked --bin ralgruM
+        run: mbx test --profile ci --locked --workspace --lib --bin ralgruM
 
       - name: Build the full application
         run: mbx build --locked --release --bin ralgruM
@@ -212,10 +212,10 @@ jobs:
           save-on-workflow-dispatch: 'true'
 
       - name: Test the full application with the private backend
-        run: mbx test --profile ci --locked --bins
+        run: mbx test --profile ci --locked --workspace --lib --bins
 
       - name: Build the full application
-        run: mbx build --locked --release
+        run: mbx build --locked --release --bins
 
       - name: Package the full application as an AppImage
         shell: bash

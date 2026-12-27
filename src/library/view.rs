@@ -134,49 +134,7 @@ pub(crate) enum LibraryEvent {
     SmartMixTitleResolved { config_id: String, title: String },
 }
 
-pub(super) fn card_route(card: Card) -> Option<Route> {
-    let local = card.library_service == Some(Service::Local);
-    let action = if local && card.kind == Category::Playlists {
-        "localPlaylistTracks"
-    } else {
-        match card.kind {
-            Category::Albums => "albumTracks",
-            Category::Artists if card.source == crate::search::Provider::SoundCloud => {
-                "artistTracks"
-            }
-            Category::Artists => "artist",
-            Category::Playlists => "playlistTracks",
-            Category::Flow => "flowTracks",
-            Category::Station => "stationTracks",
-            _ => return None,
-        }
-    };
-    if card.id.is_empty() {
-        return None;
-    }
-    Some(Route {
-        source: if local {
-            crate::search::Provider::Deezer
-        } else {
-            card.source
-        },
-        category: card.kind,
-        action: action.into(),
-        id: card.id,
-        title: card.title,
-        subtitle: card.subtitle,
-        artwork: card.artwork,
-        release_date: if card.kind == Category::Albums {
-            if card.release_date.trim().is_empty() {
-                card.badge
-            } else {
-                card.release_date
-            }
-        } else {
-            String::new()
-        },
-    })
-}
+pub(super) use super::model::card_route;
 
 pub(crate) struct LibraryView {
     pub(crate) input: Entity<InputState>,

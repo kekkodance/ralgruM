@@ -1,6 +1,10 @@
-use super::models::{ArtistPage, Card, Provider, ProviderError, ResultType, Track};
-use chrono::{Datelike, NaiveDate};
+use super::models::{ArtistPage, Card, Provider, ProviderError};
 use gpui::{Pixels, Point, point, px};
+
+pub(crate) use ralgrum_core::search_models::detail_meta::{
+    DetailPage, DetailRoute, collection_subtitle_is_visible, detail_metadata, format_release_date,
+    validate_id,
+};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum ArtistSection {
@@ -100,94 +104,6 @@ pub(crate) fn detail_results_use_virtualized_scroll(
             .is_some();
     }
     !page.tracks.is_empty()
-}
-
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) struct DetailRoute {
-    pub(crate) provider: Provider,
-    pub(crate) kind: ResultType,
-    pub(crate) id: String,
-    pub(crate) title: String,
-    pub(crate) subtitle: String,
-    pub(crate) artwork: String,
-    pub(crate) release_date: String,
-    /// Provider-supplied public web URL (SoundCloud permalink). Deezer links
-    /// are derived from the numeric id instead.
-    pub(crate) service_url: String,
-}
-
-impl DetailRoute {
-    pub(crate) fn from_card(card: &Card) -> Option<Self> {
-        if !matches!(
-            card.kind,
-            ResultType::Artists | ResultType::Albums | ResultType::Playlists
-        ) {
-            return None;
-        }
-        let id = validate_id(&card.id).ok()?;
-        Some(Self {
-            provider: card.source,
-            kind: card.kind,
-            id,
-            title: card.title.clone(),
-            subtitle: card.subtitle.clone(),
-            artwork: card.artwork.clone(),
-            release_date: card.release_date.clone(),
-            service_url: card.service_url.clone(),
-        })
-    }
-}
-
-pub(crate) fn detail_metadata(route: &DetailRoute) -> String {
-    if route.kind == ResultType::Albums {
-        [
-            collection_subtitle_for_display(&route.subtitle),
-            format_release_date(&route.release_date),
-        ]
-        .into_iter()
-        .filter(|value| !value.trim().is_empty())
-        .collect::<Vec<_>>()
-        .join(" • ")
-    } else {
-        collection_subtitle_for_display(&route.subtitle)
-    }
-}
-
-pub(crate) fn collection_subtitle_is_visible(value: &str) -> bool {
-    let value = value.trim();
-    !value.is_empty()
-        && !value.eq_ignore_ascii_case("soundcloud")
-        && !value.eq_ignore_ascii_case("new!")
-}
-
-fn collection_subtitle_for_display(value: &str) -> String {
-    if collection_subtitle_is_visible(value) {
-        value.to_owned()
-    } else {
-        String::new()
-    }
-}
-
-pub(crate) fn format_release_date(raw_date: &str) -> String {
-    let value = raw_date.trim();
-    let Some(date) = parse_release_date(value) else {
-        return value.to_owned();
-    };
-    const MONTHS: [&str; 12] = [
-        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
-    ];
-    format!(
-        "{} {}, {}",
-        MONTHS[date.month0() as usize],
-        date.day(),
-        date.year()
-    )
-}
-
-pub(crate) fn parse_release_date(raw_date: &str) -> Option<NaiveDate> {
-    let value = raw_date.trim();
-    let date_text = value.get(..10)?;
-    NaiveDate::parse_from_str(date_text, "%Y-%m-%d").ok()
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -371,7 +287,7 @@ impl DetailNavigation {
             return false;
         }
         self.state = match result {
-            Ok(page) => page.state(),
+            Ok(page) => detail_page_state(page),
             Err(error) => DetailState::Failed(error.message),
         };
         true
@@ -403,26 +319,11 @@ impl DetailNavigation {
     }
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) struct DetailPage {
-    pub(crate) route: DetailRoute,
-    pub(crate) tracks: Vec<Track>,
-    pub(crate) total: Option<usize>,
-    pub(crate) raw_loaded_count: usize,
-    pub(crate) normalized_count: usize,
-    pub(crate) authoritative_total: Option<usize>,
-    pub(crate) artist: Option<ArtistPage>,
-    pub(crate) description: String,
-    pub(crate) album_info: Option<super::album_info::AlbumInfo>,
-}
-
-impl DetailPage {
-    pub(crate) fn state(self) -> DetailState {
-        if self.tracks.is_empty() && self.artist.as_ref().is_none_or(artist_is_empty) {
-            DetailState::Empty(Box::new(self))
-        } else {
-            DetailState::Results(Box::new(self))
-        }
+pub(crate) fn detail_page_state(page: DetailPage) -> DetailState {
+    if page.tracks.is_empty() && page.artist.as_ref().is_none_or(artist_is_empty) {
+        DetailState::Empty(Box::new(page))
+    } else {
+        DetailState::Results(Box::new(page))
     }
 }
 
@@ -434,16 +335,9 @@ fn artist_is_empty(artist: &ArtistPage) -> bool {
         && artist.playlists.is_empty()
 }
 
-pub(crate) fn validate_id(id: &str) -> Result<String, ProviderError> {
-    let id = id.trim();
-    if id.is_empty() || id.len() > 32 || !id.bytes().all(|byte| byte.is_ascii_digit()) {
-        return Err(ProviderError::new("A valid collection ID is required"));
-    }
-    Ok(id.to_owned())
-}
-
 #[cfg(test)]
 mod tests {
+    use super::super::models::{ResultType, Track};
     use super::*;
 
     #[test]
@@ -622,7 +516,7 @@ mod tests {
             album_info: None,
         };
         assert!(matches!(
-            empty_tracks.state(),
+            detail_page_state(empty_tracks),
             DetailState::Empty(page) if page.tracks.is_empty()
         ));
         let empty_artist = DetailPage {
@@ -637,7 +531,7 @@ mod tests {
             album_info: None,
         };
         assert!(matches!(
-            empty_artist.state(),
+            detail_page_state(empty_artist),
             DetailState::Empty(page) if page.artist.is_some()
         ));
     }
@@ -670,7 +564,7 @@ mod tests {
         };
 
         assert!(matches!(
-            page.state(),
+            detail_page_state(page),
             DetailState::Empty(retained) if retained.album_info == Some(info)
         ));
     }
@@ -701,7 +595,7 @@ mod tests {
             description: String::new(),
             album_info: None,
         };
-        assert!(matches!(page.state(), DetailState::Results(_)));
+        assert!(matches!(detail_page_state(page), DetailState::Results(_)));
     }
 
     #[test]
@@ -732,7 +626,9 @@ mod tests {
             description: String::new(),
             album_info: None,
         };
-        assert!(matches!(page.state(), DetailState::Empty(retained) if retained.artist.is_some()));
+        assert!(
+            matches!(detail_page_state(page), DetailState::Empty(retained) if retained.artist.is_some())
+        );
     }
 
     #[test]

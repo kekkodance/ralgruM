@@ -6325,6 +6325,52 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "985ede7b27e96936c369ba18787c9178af0ef38d130792fc88e936242a7071c4"
 
 [[package]]
+name = "ralgrum-catalog"
+version = "0.1.0"
+dependencies = [
+ "base64 0.23.1",
+ "chrono",
+ "futures",
+ "image",
+ "keyring",
+ "ralgrum-core",
+ "raw-window-handle",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "sha2 0.11.3",
+ "tempfile",
+ "tokio",
+ "tokio-util",
+ "url",
+ "uuid 1.29.3",
+ "windows 0.62.2",
+ "windows-sys 0.101.0",
+ "wry",
+ "zbus 6.3.0",
+]
+
+[[package]]
+name = "ralgrum-core"
+version = "0.1.0"
+dependencies = [
+ "base64 0.23.1",
+ "chrono",
+ "dirs 7.0.0",
+ "futures",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "sha2 0.11.3",
+ "tempfile",
+ "tokio",
+ "tokio-util",
+ "url",
+ "uuid 1.29.3",
+ "windows 0.62.2",
+]
+
+[[package]]
 name = "ralgrum-gpui"
 version = "0.8.8"
 dependencies = [
@@ -6351,6 +6397,9 @@ dependencies = [
  "md-5",
  "ogg",
  "opus-decoder",
+ "ralgrum-catalog",
+ "ralgrum-core",
+ "ralgrum-playback",
  "raw-window-handle",
  "reqwest",
  "rfd",
@@ -6377,6 +6426,36 @@ dependencies = [
  "wry",
  "x11rb 0.14.0",
  "zbus 6.3.0",
+]
+
+[[package]]
+name = "ralgrum-playback"
+version = "0.1.0"
+dependencies = [
+ "base64 0.23.1",
+ "blowfish",
+ "chrono",
+ "cpal",
+ "crossbeam-queue",
+ "futures",
+ "md-5",
+ "ogg",
+ "opus-decoder",
+ "ralgrum-core",
+ "raw-window-handle",
+ "reqwest",
+ "rodio",
+ "serde",
+ "serde_json",
+ "sha2 0.11.3",
+ "tempfile",
+ "tokio",
+ "tokio-util",
+ "url",
+ "uuid 1.29.3",
+ "windows 0.62.2",
+ "windows-registry 0.100.0",
+ "wry",
 ]
 
 [[package]]

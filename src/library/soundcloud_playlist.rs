@@ -284,10 +284,13 @@ impl LibraryView {
             .editable(playlist_id)
             .map(|playlist| playlist.title.clone())
             .filter(|title| !title.trim().is_empty());
-        if !self
-            .soundcloud_playlists
-            .complete_add(scope, generation, playlist_id, result)
-        {
+        if !self.soundcloud_playlists.complete_add_with(
+            scope,
+            generation,
+            playlist_id,
+            result,
+            crate::i18n::text,
+        ) {
             return false;
         }
         if let Ok(addition) = result {

@@ -13,8 +13,7 @@ fn main() {}
 mod linux_webkit;
 
 #[cfg(target_os = "linux")]
-#[path = "../integrations/service_auth_webview_shared.rs"]
-mod shared;
+use ralgrum_core::service_auth_webview_shared as shared;
 
 #[cfg(target_os = "linux")]
 fn main() {

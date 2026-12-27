@@ -1,0 +1,54 @@
+[package]
+name = "ralgrum-catalog"
+version = "0.1.0"
+edition = "2024"
+license-file = "../../LICENSE"
+
+[features]
+default = []
+test-support = ["ralgrum-core/test-support"]
+live-soundcloud-tests = []
+
+[dependencies]
+ralgrum-core = { path = "../ralgrum-core" }
+base64 = "0.23.1"
+chrono = { version = "0.4", default-features = false, features = ["std"] }
+futures = "0.3"
+image = { version = "0.25.10", default-features = false, features = ["gif", "jpeg", "png", "webp"] }
+reqwest = { version = "0.12.28", default-features = false, features = ["json", "stream", "gzip", "brotli", "deflate", "zstd", "cookies", "rustls-tls-webpki-roots"] }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+sha2 = "0.11"
+tempfile = "3.23.0"
+tokio = { version = "1", features = ["fs", "io-util", "macros", "rt-multi-thread", "sync", "time"] }
+tokio-util = { version = "0.7.18", features = ["rt"] }
+url = "2.5.8"
+uuid = { version = "1.24.1", features = ["v4"] }
+
+[dev-dependencies]
+ralgrum-core = { path = "../ralgrum-core", features = ["test-support"] }
+
+[target.'cfg(windows)'.dependencies]
+raw-window-handle = "0.6"
+wry = { version = "0.57.0", default-features = false }
+windows = { version = "0.62.2", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Dwm",
+    "Win32_Graphics_Gdi",
+    "Win32_Security_Cryptography",
+    "Win32_System_Com",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Memory",
+    "Win32_System_Threading",
+    "Win32_UI_HiDpi",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_WindowsAndMessaging",
+] }
+windows-sys = { version = "0.101.0", features = [
+    "Win32_Foundation",
+    "Win32_Storage_FileSystem",
+] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+keyring = { version = "3", features = ["sync-secret-service"] }
+zbus = "6"

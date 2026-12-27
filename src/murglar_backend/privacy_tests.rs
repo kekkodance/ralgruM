@@ -516,14 +516,17 @@ fn public_rust_source_keeps_private_protocol_and_architecture_behind_the_facade(
 
 #[test]
 fn shared_retry_has_no_backend_protocol_dependency() {
-    let retry = include_str!("../playback/retry.rs");
+    let retry = include_str!("../../crates/ralgrum-core/src/retry.rs");
     let production = retry
         .split_once("#[cfg(test)]")
         .map_or(retry, |(production, _)| production);
     for marker in ["murglar", "Murglar", "acquire_request_slot"] {
         if production.contains(marker) {
             let digest: [u8; 32] = Sha256::digest(marker.as_bytes()).into();
-            panic!("{}", violation(Path::new("src/playback/retry.rs"), &digest));
+            panic!(
+                "{}",
+                violation(Path::new("crates/ralgrum-core/src/retry.rs"), &digest)
+            );
         }
     }
 }

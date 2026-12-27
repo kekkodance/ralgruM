@@ -78,7 +78,7 @@ jobs:
           save-on-workflow-dispatch: 'true'
 
       - name: Check formatting
-        run: cargo fmt --package ralgrum-gpui -- --check
+        run: cargo fmt --all -- --check
 
       - name: Check Cargo metadata
         run: cargo metadata --format-version 1 --locked --no-deps
@@ -87,12 +87,12 @@ jobs:
         shell: pwsh
         run: powershell -ExecutionPolicy Bypass -File scripts/check-test-quality.ps1
 
-      # mbx test compiles the main Windows binary tests; clippy checks all targets.
+      # mbx test compiles workspace library tests and the main Windows binary tests; clippy checks all targets.
       - name: Run tests
-        run: mbx test --profile ci --locked --bin ralgruM
+        run: mbx test --profile ci --locked --workspace --lib --bin ralgruM
 
       - name: Run Clippy
-        run: mbx clippy --profile ci --locked --all-targets --no-deps -- -D warnings
+        run: mbx clippy --profile ci --locked --workspace --all-targets --no-deps -- -D warnings
 
   stub-linux:
     name: Stub checks (${{ matrix.target }})
@@ -123,7 +123,7 @@ jobs:
           install-packaging-deps: 'false'
 
       - name: Check formatting
-        run: cargo fmt --package ralgrum-gpui -- --check
+        run: cargo fmt --all -- --check
 
       - name: Check Cargo metadata
         run: cargo metadata --format-version 1 --locked --no-deps
@@ -132,9 +132,9 @@ jobs:
         shell: pwsh
         run: pwsh -File scripts/check-test-quality.ps1
 
-      # mbx test compiles the binary unit test targets; clippy checks all targets.
+      # mbx test compiles workspace library tests and binary unit test targets; clippy checks all targets.
       - name: Run tests
-        run: mbx test --profile ci --locked --bins
+        run: mbx test --profile ci --locked --workspace --lib --bins
 
       - name: Run Clippy
-        run: mbx clippy --profile ci --locked --all-targets --no-deps -- -D warnings
+        run: mbx clippy --profile ci --locked --workspace --all-targets --no-deps -- -D warnings

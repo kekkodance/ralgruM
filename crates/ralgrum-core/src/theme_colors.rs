@@ -1,0 +1,12 @@
+pub const BACKGROUND: u32 = 0x09090b;
+pub const CHROME: u32 = 0x0c0c0e;
+pub const SURFACE: u32 = 0x121215;
+pub const SURFACE_RAISED: u32 = 0x18181b;
+pub const BORDER: u32 = 0x27272a;
+pub const SCROLLBAR_THUMB: u32 = 0x3f3f46;
+pub const FOREGROUND: u32 = 0xfafafa;
+pub const MUTED: u32 = 0xa1a1aa;
+pub const PRIMARY: u32 = 0x6366f1;
+pub const DEEZER: u32 = 0xa238ff;
+pub const SOUNDCLOUD: u32 = 0xff5500;
+pub const DANGER: u32 = 0xef4444;

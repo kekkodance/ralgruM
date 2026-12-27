@@ -5,10 +5,10 @@ use web_time::{Duration, Instant};
 use crate::{ActiveTheme, AxisExt};
 use gpui::{
     Anchor, App, Axis, Background, BorderStyle, Bounds, ContentMask, CursorStyle, Edges, Element,
-    ElementId, GlobalElementId, Hitbox, HitboxBehavior, Hsla, InspectorElementId,
-    IsZero, LayoutId, ListState, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PaintQuad, Pixels,
-    Point, Position, ScrollEvent, ScrollHandle, Size, Style, UniformListScrollHandle, Window, fill,
-    point, px, relative, size,
+    ElementId, GlobalElementId, Hitbox, HitboxBehavior, Hsla, InspectorElementId, IsZero, LayoutId,
+    ListState, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PaintQuad, Pixels, Point, Position,
+    ScrollEvent, ScrollHandle, Size, Style, UniformListScrollHandle, Window, fill, point, px,
+    relative, size,
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
