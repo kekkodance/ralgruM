@@ -567,7 +567,7 @@ impl RodioEngine {
                 stream.config().sample_rate() == rate
             } else if self
                 .feed_slot
-                .as_ref()
+                .as_deref()
                 .is_some_and(DetachableFeedSlot::has_source)
             {
                 self.preferred_stream_rate == rate
