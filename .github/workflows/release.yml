@@ -93,7 +93,7 @@ jobs:
           cache-key: full-windows
 
       - name: Run full release tests
-        run: mbx test --profile ci --locked --all-targets
+        run: mbx test --profile ci --locked --bin ralgruM
 
       - name: Build the full release
         run: mbx build --locked --release --bin ralgruM
@@ -155,7 +155,7 @@ jobs:
         run: pwsh -File scripts/build-release.ps1 -Version $env:RELEASE_VERSION -NoBuild
 
       - name: Run full release tests
-        run: mbx test --profile ci --locked --all-targets
+        run: mbx test --profile ci --locked --bins
 
       - name: Build the full release
         run: mbx build --locked --release

@@ -52,6 +52,17 @@ runs:
     - name: Install stable Rust
       uses: dtolnay/rust-toolchain@stable
 
+    - name: Configure lld-link linker for Windows
+      shell: pwsh
+      run: |
+        $sysroot = (rustc --print sysroot).Trim()
+        $rustLld = Join-Path $sysroot 'lib\rustlib\x86_64-pc-windows-msvc\bin\rust-lld.exe'
+        if (-not (Test-Path -LiteralPath $rustLld)) {
+          throw "Expected rust-lld at '$rustLld'"
+        }
+        "CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER=$rustLld" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+        'CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS=-C linker-flavor=lld-link' | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
     - name: Set up mr boxington cache
       uses: jdx/mr-boxington-action@v1
       with:

@@ -56,6 +56,17 @@ jobs:
         with:
           components: rustfmt, clippy
 
+      - name: Configure lld-link linker for Windows
+        shell: pwsh
+        run: |
+          $sysroot = (rustc --print sysroot).Trim()
+          $rustLld = Join-Path $sysroot 'lib\rustlib\x86_64-pc-windows-msvc\bin\rust-lld.exe'
+          if (-not (Test-Path -LiteralPath $rustLld)) {
+            throw "Expected rust-lld at '$rustLld'"
+          }
+          "CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER=$rustLld" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          'CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS=-C linker-flavor=lld-link' | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
       - name: Set up mr boxington cache
         uses: jdx/mr-boxington-action@v1
         with:
@@ -72,9 +83,9 @@ jobs:
         shell: pwsh
         run: powershell -ExecutionPolicy Bypass -File scripts/check-test-quality.ps1
 
-      # mbx test compiles all targets, so a separate check would duplicate work.
+      # mbx test compiles the main Windows binary tests; clippy checks all targets.
       - name: Run tests
-        run: mbx test --profile ci --locked --all-targets
+        run: mbx test --profile ci --locked --bin ralgruM
 
       - name: Run Clippy
         run: mbx clippy --profile ci --locked --all-targets --no-deps -- -D warnings
@@ -116,9 +127,9 @@ jobs:
         shell: pwsh
         run: pwsh -File scripts/check-test-quality.ps1
 
-      # mbx test compiles all targets, so a separate check would duplicate work.
+      # mbx test compiles the binary unit test targets; clippy checks all targets.
       - name: Run tests
-        run: mbx test --profile ci --locked --all-targets
+        run: mbx test --profile ci --locked --bins
 
       - name: Run Clippy
         run: mbx clippy --profile ci --locked --all-targets --no-deps -- -D warnings

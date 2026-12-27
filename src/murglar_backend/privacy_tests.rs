@@ -9,7 +9,18 @@ use std::{
     thread,
 };
 
-use sha2::{Digest, Sha256};
+use sha2::{Digest, Sha256, block_api::compress256};
+
+const SHA256_INITIAL_STATE: [u32; 8] = [
+    0x6a09_e667,
+    0xbb67_ae85,
+    0x3c6e_f372,
+    0xa54f_f53a,
+    0x510e_527f,
+    0x9b05_688c,
+    0x1f83_d9ab,
+    0x5be0_cd19,
+];
 
 // Private endpoint URLs, provider-specific endpoint paths, and identity field
 // spellings. Store only byte lengths and SHA-256 digests.
@@ -221,7 +232,28 @@ const BOUNDARY_FINGERPRINTS: &[(usize, &str)] = &[
 #[derive(Default)]
 struct FingerprintGroup {
     first_byte_mask: [u64; 4],
+    states: Vec<[u32; 8]>,
     digests: Vec<[u8; 32]>,
+}
+
+fn digest_to_state(digest: &[u8; 32]) -> [u32; 8] {
+    std::array::from_fn(|index| {
+        let offset = index * 4;
+        u32::from_be_bytes([
+            digest[offset],
+            digest[offset + 1],
+            digest[offset + 2],
+            digest[offset + 3],
+        ])
+    })
+}
+
+fn state_to_digest(state: &[u32; 8]) -> [u8; 32] {
+    let mut digest = [0_u8; 32];
+    for (index, word) in state.iter().enumerate() {
+        digest[index * 4..index * 4 + 4].copy_from_slice(&word.to_be_bytes());
+    }
+    digest
 }
 
 impl FingerprintGroup {
@@ -229,8 +261,18 @@ impl FingerprintGroup {
         let first = usize::from(digest[0]);
         self.first_byte_mask[first >> 6] |= 1_u64 << (first & 63);
         if !self.digests.contains(&digest) {
+            self.states.push(digest_to_state(&digest));
             self.digests.push(digest);
         }
+    }
+
+    #[inline(always)]
+    fn contains_state(&self, state: &[u32; 8]) -> bool {
+        let first = (state[0] >> 24) as usize;
+        if (self.first_byte_mask[first >> 6] & (1_u64 << (first & 63))) == 0 {
+            return false;
+        }
+        self.states.contains(state)
     }
 
     #[inline(always)]
@@ -262,10 +304,27 @@ fn fingerprint_groups(entries: &[(usize, &str)]) -> FingerprintGroups {
 
 fn matching_fingerprint(source: &[u8], groups: &FingerprintGroups) -> Option<[u8; 32]> {
     for (&length, fingerprints) in groups {
-        for window in source.windows(length) {
-            let digest: [u8; 32] = Sha256::digest(window).into();
-            if fingerprints.contains(&digest) {
-                return Some(digest);
+        if length <= 55 {
+            // Every message up to 55 bytes fits in one padded SHA-256 block,
+            // so reuse the fixed padding and invoke sha2's compiled compress256
+            // directly instead of rebuilding the generic Digest wrapper per byte.
+            let mut block = [0_u8; 64];
+            block[length] = 0x80;
+            block[56..64].copy_from_slice(&((length as u64) * 8).to_be_bytes());
+            for window in source.windows(length) {
+                block[..length].copy_from_slice(window);
+                let mut state = SHA256_INITIAL_STATE;
+                compress256(&mut state, std::slice::from_ref(&block));
+                if fingerprints.contains_state(&state) {
+                    return Some(state_to_digest(&state));
+                }
+            }
+        } else {
+            for window in source.windows(length) {
+                let digest: [u8; 32] = Sha256::digest(window).into();
+                if fingerprints.contains(&digest) {
+                    return Some(digest);
+                }
             }
         }
     }
@@ -520,6 +579,19 @@ fn opaque_matching_finds_generic_endpoint_substrings() {
         matching_fingerprint(b"https://public.example/private/fixture", &fingerprints),
         None,
     );
+}
+
+#[test]
+fn single_block_and_multi_block_matching_agree_with_sha256() {
+    for length in [1_usize, 6, 55, 56, 64] {
+        let token = (0..length)
+            .map(|index| b'a' + (index % 26) as u8)
+            .collect::<Vec<_>>();
+        let fingerprints = fixture_fingerprints(&token);
+        let expected: [u8; 32] = Sha256::digest(&token).into();
+        let hay = [b"prefix:".as_slice(), &token, b":suffix"].concat();
+        assert_eq!(matching_fingerprint(&hay, &fingerprints), Some(expected));
+    }
 }
 
 #[test]
