@@ -1,3 +1,6 @@
+#[cfg(all(target_os = "linux", any(test, feature = "test-support")))]
+use zbus as _;
+
 #[cfg(any(
     all(target_os = "linux", not(any(test, feature = "test-support"))),
     test
