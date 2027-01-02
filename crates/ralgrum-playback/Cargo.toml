@@ -36,7 +36,7 @@ ralgrum-core = { path = "../ralgrum-core", features = ["test-support"] }
 [target.'cfg(windows)'.dependencies]
 cpal = { version = "0.17.1", features = ["asio"] }
 raw-window-handle = "0.6"
-windows-registry = "0.100.0"
+windows-registry = "0.101.0"
 wry = { version = "0.57.0", default-features = false }
 windows = { version = "0.62.2", features = [
     "Win32_Foundation",
