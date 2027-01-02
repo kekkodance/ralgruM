@@ -38,7 +38,7 @@ cpal = { version = "0.17.1", features = ["asio"] }
 raw-window-handle = "0.6"
 windows-registry = "0.100.0"
 wry = { version = "0.57.0", default-features = false }
-windows = { version = "0.62.2", features = [
+windows = { version = "0.101.0", features = [
     "Win32_Foundation",
     "Win32_Graphics_Dwm",
     "Win32_Graphics_Gdi",
